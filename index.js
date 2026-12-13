@@ -10,6 +10,12 @@ const fs = require('fs');
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
 
+// ===== CONFIG: FORCE JOIN & SUPPORT =====
+const FORCE_CHANNEL = '@BDFIRESQUAD1';
+const FORCE_CHANNEL_URL = 'https://t.me/BDFIRESQUAD1';
+const SUPPORT_USERNAME = '@EarnKingBD0';
+const SUPPORT_URL = 'https://t.me/EarnKingBD0';
+
 // ===== PROFILE TOP FIX - একদম উপরে, সবার আগে =====
 bot.use(async (ctx, next) => {
   try {
@@ -83,13 +89,82 @@ function mainKb() {
   };
 }
 
-// ===== START & REFERRAL BONUS LOGIC =====
+// ===== CHECK CHANNEL MEMBERSHIP (FORCE JOIN) =====
+async function isJoinedChannel(ctx, userId) {
+  try {
+    const member = await ctx.telegram.getChatMember(FORCE_CHANNEL, Number(userId));
+    return ['member', 'administrator', 'creator'].includes(member.status);
+  } catch (e) {
+    console.log('Force join check error:', e.message);
+    return false;
+  }
+}
+
+async function sendForceJoinPrompt(ctx) {
+  return ctx.reply(
+    '⚠️ বট ব্যবহার করতে হলে আগে আমাদের অফিশিয়াল চ্যানেলে জয়েন করতে হবে!\n\n📢 চ্যানেল: ' + FORCE_CHANNEL + '\n\n১. নিচের বাটনে চাপ দিয়ে চ্যানেলে জয়েন করো\n২. তারপর "✅ জয়েন করেছি" বাটনে চাপ দাও',
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '📢 চ্যানেলে জয়েন করুন', url: FORCE_CHANNEL_URL }],
+          [{ text: '✅ জয়েন করেছি', callback_data: 'check_join' }]
+        ]
+      }
+    }
+  );
+}
+
+// ===== REGISTER USER & PROCESS REFERRAL BONUS =====
+async function completeUserStart(ctx, userId, firstName, refId) {
+  const id = String(userId);
+  const isNewUser = !users[id];
+
+  if (isNewUser) {
+    users[id] = {
+      balance: 0,
+      totalEarned: 0,
+      referCount: 0,
+      name: firstName || 'User',
+      referredBy: null
+    };
+
+    if (refId && String(refId) !== id && users[String(refId)]) {
+      const rId = String(refId);
+      const bonus = Number(settings.referBonus) || 0;
+      users[id].referredBy = rId;
+      users[rId].balance = Number(users[rId].balance || 0) + bonus;
+      users[rId].totalEarned = Number(users[rId].totalEarned || 0) + bonus;
+      users[rId].referCount = Number(users[rId].referCount || 0) + 1;
+
+      try {
+        await ctx.telegram.sendMessage(
+          rId,
+          '🎉 নতুন রেফার সফল হয়েছে!\n\n👤 নতুন ইউজার: ' + (firstName || 'User') +
+          '\n🎁 রেফার বোনাস: ' + bonus + ' টাকা' +
+          '\n💰 বর্তমান ব্যালেন্স: ' + users[rId].balance + ' টাকা'
+        );
+      } catch (e) {
+        console.log('Refer notify error:', e.message);
+      }
+    }
+
+    save('users.json', users);
+  } else if (firstName && !users[id].name) {
+    users[id].name = firstName;
+    save('users.json', users);
+  }
+
+  return ctx.reply(
+    '👋 স্বাগতম Income House BD তে!\n💰 ব্যালেন্স: ' + (users[id].balance || 0) + ' Tk\n\n👇 নিচ থেকে বাছো:',
+    mainKb()
+  );
+}
+
+// ===== START COMMAND WITH FORCE JOIN =====
 bot.start(async (ctx) => {
   if (!ctx.session) ctx.session = {};
   const id = String(ctx.from.id);
-  const isNewUser = !users[id];
 
-  // রেফার প্যারামিটার বের করা (/start <referrerId>)
   let refId = null;
   if (ctx.startPayload) {
     refId = String(ctx.startPayload).trim();
@@ -98,47 +173,42 @@ bot.start(async (ctx) => {
     if (parts.length > 1) refId = String(parts[1]).trim();
   }
 
-  if (isNewUser) {
-    users[id] = {
-      balance: 0,
-      totalEarned: 0,
-      referCount: 0,
-      name: ctx.from.first_name || 'User',
-      referredBy: null
-    };
-
-    // নতুন ইউজার হলে এবং বৈধ রেফারার থাকলে বোনাস দেওয়া
-    if (refId && refId !== id && users[refId]) {
-      const bonus = Number(settings.referBonus) || 0;
-      users[id].referredBy = refId;
-      users[refId].balance = Number(users[refId].balance || 0) + bonus;
-      users[refId].totalEarned = Number(users[refId].totalEarned || 0) + bonus;
-      users[refId].referCount = Number(users[refId].referCount || 0) + 1;
-
-      try {
-        await ctx.telegram.sendMessage(
-          refId,
-          '🎉 নতুন রেফার সফল হয়েছে!\n\n👤 নতুন ইউজার: ' + (ctx.from.first_name || 'User') +
-          '\n🎁 রেফার বোনাস: ' + bonus + ' টাকা' +
-          '\n💰 বর্তমান ব্যালেন্স: ' + users[refId].balance + ' টাকা'
-        );
-      } catch (e) {
-        console.log('Refer notify error:', e.message);
-      }
-    }
-
-    save('users.json', users);
-  } else {
-    if (!users[id].name && ctx.from.first_name) {
-      users[id].name = ctx.from.first_name;
-      save('users.json', users);
-    }
+  const joined = await isJoinedChannel(ctx, id);
+  if (!joined) {
+    ctx.session.pendingRefId = refId || null;
+    return sendForceJoinPrompt(ctx);
   }
 
-  return ctx.reply(
-    '👋 স্বাগতম Income House BD তে!\n💰 ব্যালেন্স: ' + (users[id].balance || 0) + ' Tk\n\n👇 নিচ থেকে বাছো:',
-    mainKb()
-  );
+  const finalRef = refId || ctx.session.pendingRefId || null;
+  ctx.session.pendingRefId = null;
+  return completeUserStart(ctx, id, ctx.from.first_name, finalRef);
+});
+
+// ===== VERIFY JOIN BUTTON =====
+bot.action('check_join', async (ctx) => {
+  try { await ctx.answerCbQuery('চেক করা হচ্ছে...'); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  const id = String(ctx.from.id);
+  const joined = await isJoinedChannel(ctx, id);
+
+  if (!joined) {
+    return ctx.reply(
+      '❌ এখনো চ্যানেলে জয়েন দেখাচ্ছে না!\nআগে ' + FORCE_CHANNEL + ' চ্যানেলে জয়েন করে আবার "✅ জয়েন করেছি" বাটনে চাপ দাও।',
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '📢 চ্যানেলে জয়েন করুন', url: FORCE_CHANNEL_URL }],
+            [{ text: '✅ জয়েন করেছি', callback_data: 'check_join' }]
+          ]
+        }
+      }
+    );
+  }
+
+  const pendingRef = ctx.session.pendingRefId || null;
+  ctx.session.pendingRefId = null;
+  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  return completeUserStart(ctx, id, ctx.from.first_name, pendingRef);
 });
 
 bot.hears('📋 মাইক্রো টাস্ক', (ctx) => {
@@ -160,8 +230,16 @@ bot.hears('👥 রেফার', async (ctx) => {
   );
 });
 
+// ===== SUPPORT BUTTON (@EarnKingBD0) =====
 bot.hears('🛠 সাপোর্ট', (ctx) => {
-  return ctx.reply('🛠 সাপোর্ট\nসমস্যাটা লিখে পাঠাও');
+  return ctx.reply(
+    '🛠 সাপোর্ট\n\nযেকোনো সমস্যা বা সাহায্যের জন্য যোগাযোগ করো:\n👉 ' + SUPPORT_USERNAME + '\n\nনিচের বাটনে চাপ দিয়ে সরাসরি মেসেজ পাঠাও অথবা সমস্যাটা লিখে পাঠাও।',
+    {
+      reply_markup: {
+        inline_keyboard: [[{ text: '💬 সাপোর্টে কথা বলুন (' + SUPPORT_USERNAME + ')', url: SUPPORT_URL }]]
+      }
+    }
+  );
 });
 
 bot.hears('💸 উইথড্র', (ctx) => {
@@ -449,7 +527,6 @@ bot.on('text', async (ctx) => {
   let txt = ctx.message.text.trim();
   if (txt.startsWith('/')) return;
 
-  // কাস্টম Refer Bonus সেট করা
   if (ctx.session.waitingReferBonus) {
     let val = parseInt(txt);
     if (isNaN(val) || val < 0) return ctx.reply('❌ সঠিক সংখ্যা পাঠাও, যেমন: 10');
@@ -771,8 +848,7 @@ bot.command('myprofile', async (ctx) => { return showProfile(ctx); });
 bot.use(async (ctx, next) => {
   try {
     if (ctx.chat && ctx.chat.type !== 'private') {
-      if (ctx.message && ctx.message.text && ctx.message.text.startsWith('/start')) return;
-      return next();
+      return;
     }
   } catch (e) {}
   return next();
