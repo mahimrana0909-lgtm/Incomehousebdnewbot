@@ -42,7 +42,8 @@ const CATS = [
   '👍 ইউটিউব লাইক',
   '💬 ইউটিউব কমেন্ট',
   '➕ টিকটক ফলো',
-  '❤️ টিকটক লাইক'
+  '❤️ টিকটক লাইক',
+  '💼 মাইক্রো জব'
 ];
 
 function codeOf(cat) { return 'c' + (CATS.indexOf(cat) + 1); }
@@ -55,6 +56,45 @@ let tasks = load('tasks.json', []);
 let ads = load('ads.json', []);
 let withdraws = load('withdraws.json', []);
 let proofs = load('proofs.json', []);
+
+// ===== HELPER: USER COMPLETED / SUBMITTED TASKS =====
+function ensureUserObj(uid, firstName) {
+  const id = String(uid);
+  if (!users[id]) {
+    users[id] = {
+      balance: 0,
+      totalEarned: 0,
+      referCount: 0,
+      name: firstName || 'User',
+      referredBy: null,
+      completedTasks: []
+    };
+  }
+  if (!Array.isArray(users[id].completedTasks)) {
+    users[id].completedTasks = [];
+  }
+  return users[id];
+}
+
+function hasUserDoneTask(uid, taskId) {
+  const u = ensureUserObj(uid);
+  const tid = String(taskId);
+  if (u.completedTasks.map(String).includes(tid)) return true;
+  // পেন্ডিং বা অ্যাপ্রুভড প্রুফ থাকলেও একবার করা হিসেবে ধরা হবে
+  const alreadyInProofs = proofs.some(
+    p => String(p.userId) === String(uid) && String(p.taskId) === tid && p.status !== 'rejected'
+  );
+  return alreadyInProofs;
+}
+
+function markTaskDone(uid, taskId, firstName) {
+  const u = ensureUserObj(uid, firstName);
+  const tid = String(taskId);
+  if (!u.completedTasks.map(String).includes(tid)) {
+    u.completedTasks.push(tid);
+  }
+  save('users.json', users);
+}
 
 // ===== REFER BONUS SETTINGS =====
 let settings = load('settings.json', { referBonus: 5 });
@@ -120,16 +160,11 @@ async function completeUserStart(ctx, userId, firstName, refId) {
   const isNewUser = !users[id];
 
   if (isNewUser) {
-    users[id] = {
-      balance: 0,
-      totalEarned: 0,
-      referCount: 0,
-      name: firstName || 'User',
-      referredBy: null
-    };
+    ensureUserObj(id, firstName);
 
     if (refId && String(refId) !== id && users[String(refId)]) {
       const rId = String(refId);
+      ensureUserObj(rId);
       const bonus = Number(settings.referBonus) || 0;
       users[id].referredBy = rId;
       users[rId].balance = Number(users[rId].balance || 0) + bonus;
@@ -149,9 +184,12 @@ async function completeUserStart(ctx, userId, firstName, refId) {
     }
 
     save('users.json', users);
-  } else if (firstName && !users[id].name) {
-    users[id].name = firstName;
-    save('users.json', users);
+  } else {
+    ensureUserObj(id, firstName);
+    if (firstName && !users[id].name) {
+      users[id].name = firstName;
+      save('users.json', users);
+    }
   }
 
   return ctx.reply(
@@ -217,7 +255,7 @@ bot.hears('📋 মাইক্রো টাস্ক', (ctx) => {
 });
 
 bot.hears('💰 ব্যালেন্স', (ctx) => {
-  let u = users[ctx.from.id] || { balance: 0 };
+  let u = ensureUserObj(ctx.from.id, ctx.from.first_name);
   return ctx.reply('💰 ব্যালেন্স: ' + (u.balance || 0) + ' টাকা');
 });
 
@@ -243,7 +281,7 @@ bot.hears('🛠 সাপোর্ট', (ctx) => {
 });
 
 bot.hears('💸 উইথড্র', (ctx) => {
-  let u = users[ctx.from.id] || { balance: 0 };
+  let u = ensureUserObj(ctx.from.id, ctx.from.first_name);
   if ((u.balance || 0) < 30) {
     return ctx.reply('❌ ব্যালেন্স: ' + (u.balance || 0) + ' টাকা\nসর্বনিম্ন: ৩০ টাকা\n৩০ টাকায় পাবা ২৬ টাকা (১৫% চার্জ)');
   }
@@ -285,14 +323,20 @@ bot.command('addad', (ctx) => {
   return ctx.reply('✅ অ্যাড যোগ হইছে');
 });
 
-// ===== USER: ক্যাটাগরি বাটন u1-u8 =====
-bot.action(/^u([1-8])$/, async (ctx) => {
+// ===== USER: ক্যাটাগরি বাটন u1-u9 (একটি কাজ একবারই করতে পারবে) =====
+bot.action(/^u([1-9])$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let cat = catOf('c' + ctx.match[1]);
   let list = tasks.filter(x => x.cat === cat);
   if (!list.length) return ctx.reply('এই ক্যাটাগরিতে এখনো টাস্ক নাই। অ্যাডমিনকে বলো।');
-  let btns = list.map(x => [{ text: x.name + ' - ' + x.price + ' টাকা', callback_data: 't' + x.id }]);
-  return ctx.reply('📂 ' + cat + '\n👇 টাস্ক বাছো:', { reply_markup: { inline_keyboard: btns } });
+
+  let available = list.filter(x => !hasUserDoneTask(ctx.from.id, x.id));
+  if (!available.length) {
+    return ctx.reply('✅ তুমি "' + cat + '" ক্যাটাগরির সব কাজ ইতিমধ্যে করে ফেলেছো!\nএকটি কাজ দ্বিতীয়বার করা যাবে না। নতুন কাজের জন্য অপেক্ষা করো।');
+  }
+
+  let btns = available.map(x => [{ text: x.name + ' - ' + x.price + ' টাকা', callback_data: 't' + x.id }]);
+  return ctx.reply('📂 ' + cat + '\n👇 টাস্ক বাছো (প্রতিটি কাজ একবারই করা যাবে):', { reply_markup: { inline_keyboard: btns } });
 });
 
 // ===== USER: টাস্ক বাটন =====
@@ -300,9 +344,14 @@ bot.action(/^t([0-9]+)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let task = tasks.find(x => x.id == ctx.match[1]);
   if (!task) return;
+
+  if (hasUserDoneTask(ctx.from.id, task.id)) {
+    return ctx.reply('⚠️ তুমি এই কাজটি ("' + task.name + '") ইতিমধ্যে করে ফেলেছো!\nএকই কাজ দ্বিতীয়বার করা যাবে না।');
+  }
+
   if (!ctx.session) ctx.session = {};
   ctx.session.waitingProof = task.id;
-  return ctx.reply('✨ ' + task.cat + ' ✨\n\n📌 ' + task.name + '\n💰 প্রাইজ: ' + task.price + ' টাকা\n\n1️⃣ লিংকে গিয়ে কাজ করো\n2️⃣ স্ক্রিনশট নাও\n3️⃣ প্রুফ জমা দাও', {
+  return ctx.reply('✨ ' + task.cat + ' ✨\n\n📌 ' + task.name + '\n💰 প্রাইজ: ' + task.price + ' টাকা\n\n1️⃣ লিংকে গিয়ে কাজ করো\n2️⃣ স্ক্রিনশট নাও\n3️⃣ প্রুফ জমা দাও\n\n⚠️ নোট: এই কাজটি একবারই করতে পারবে।', {
     reply_markup: {
       inline_keyboard: [
         [{ text: '🔗 কাজের লিংক', url: task.link }],
@@ -314,13 +363,17 @@ bot.action(/^t([0-9]+)$/, async (ctx) => {
 
 bot.action(/^p([0-9]+)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
+  const taskId = parseInt(ctx.match[1]);
+  if (hasUserDoneTask(ctx.from.id, taskId)) {
+    return ctx.reply('⚠️ তুমি এই কাজের প্রুফ ইতিমধ্যে জমা দিয়েছো বা কাজটি সম্পন্ন করেছো! দ্বিতীয়বার প্রুফ জমা দেওয়া যাবে না।');
+  }
   if (!ctx.session) ctx.session = {};
-  ctx.session.waitingProof = parseInt(ctx.match[1]);
+  ctx.session.waitingProof = taskId;
   return ctx.reply('📸 এখন স্ক্রিনশটটা পাঠাও');
 });
 
-// ===== ADMIN: ক্যাটাগরি বাটন a1-a8 =====
-bot.action(/^a([1-8])$/, async (ctx) => {
+// ===== ADMIN: ক্যাটাগরি বাটন a1-a9 =====
+bot.action(/^a([1-9])$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let cat = catOf('c' + ctx.match[1]);
   let list = tasks.filter(x => x.cat === cat);
@@ -343,7 +396,7 @@ bot.action(/^a([1-8])$/, async (ctx) => {
   });
 });
 
-bot.action(/^proof_(c[1-8])$/, async (ctx) => {
+bot.action(/^proof_(c[1-9])$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let cat = catOf(ctx.match[1]);
   let list = proofs.filter(x => x.cat === cat && x.status === 'pending');
@@ -369,21 +422,21 @@ bot.action('aback', async (ctx) => {
   return ctx.reply('🛠 অ্যাডমিন প্যানেল', { reply_markup: { inline_keyboard: btns } });
 });
 
-bot.action(/^add_(c[1-8])$/, async (ctx) => {
+bot.action(/^add_(c[1-9])$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   ctx.session.admin_add = catOf(ctx.match[1]);
   return ctx.reply('➕ ' + ctx.session.admin_add + ' এ নতুন যোগ করো\n\nএইভাবে পাঠাও:\nনাম | টাকা | লিংক\nযেমন:\nচ্যানেল জয়েন ১ | 1 | https://t.me/BDFIRESQUAD1');
 });
 
-bot.action(/^lnk_(c[1-8])$/, async (ctx) => {
+bot.action(/^lnk_(c[1-9])$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   ctx.session.admin_link = catOf(ctx.match[1]);
   return ctx.reply('✏️ লিংক চেঞ্জ করো\nএইভাবে পাঠাও:\nনাম | নতুন লিংক');
 });
 
-bot.action(/^prc_(c[1-8])$/, async (ctx) => {
+bot.action(/^prc_(c[1-9])$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   ctx.session.admin_price = catOf(ctx.match[1]);
@@ -431,10 +484,13 @@ bot.action('arep', async (ctx) => {
 // ===== APPROVE / REJECT =====
 bot.action(/^ok_([0-9]+)_([0-9]+)_([0-9]+)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
-  let uid = ctx.match[1], r = parseInt(ctx.match[3]);
-  if (!users[uid]) users[uid] = { balance: 0 };
-  users[uid].balance = (users[uid].balance || 0) + r;
-  users[uid].totalEarned = (users[uid].totalEarned || 0) + r;
+  let uid = ctx.match[1], taskId = ctx.match[2], r = parseInt(ctx.match[3]);
+  let u = ensureUserObj(uid);
+  u.balance = (u.balance || 0) + r;
+  u.totalEarned = (u.totalEarned || 0) + r;
+  if (!u.completedTasks.map(String).includes(String(taskId))) {
+    u.completedTasks.push(String(taskId));
+  }
   save('users.json', users);
   let m = ctx.callbackQuery.data.match(/proof(\d+)/);
   if (m) {
@@ -454,9 +510,9 @@ bot.action(/^no_([0-9]+)$/, async (ctx) => {
 bot.action(/^adok_([0-9]+)_([0-9]+)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let uid = ctx.match[1], r = parseInt(ctx.match[2]);
-  if (!users[uid]) users[uid] = { balance: 0 };
-  users[uid].balance = (users[uid].balance || 0) + r;
-  users[uid].totalEarned = (users[uid].totalEarned || 0) + r;
+  let u = ensureUserObj(uid);
+  u.balance = (u.balance || 0) + r;
+  u.totalEarned = (u.totalEarned || 0) + r;
   save('users.json', users);
   await ctx.telegram.sendMessage(uid, '✅ অ্যাড Approve হইছে! ' + r + ' টাকা যোগ হইছে।');
   return ctx.reply('✅ অ্যাড Approve Done');
@@ -477,11 +533,21 @@ bot.action(['wd_nagad', 'wd_bkash'], async (ctx) => {
   return ctx.reply('✅ ' + ctx.session.method + ' সিলেক্ট করছো\n\n📋 সর্বনিম্ন: ৩০ টাকা\n📉 ১৫% চার্জ কাটা হবে\n৩০ টাকায় পাবা ২৬ টাকা\n\n📱 এখন তোমার ' + ctx.session.method + ' নাম্বারটা পাঠাও');
 });
 
-// ===== PHOTO =====
+// ===== PHOTO (প্রুফ জমা দেওয়ার সাথে সাথে কাজ লক হবে) =====
 bot.on('photo', async (ctx) => {
   if (!ctx.session) ctx.session = {};
   if (ctx.session.waitingProof) {
     let task = tasks.find(x => x.id === ctx.session.waitingProof);
+    if (!task) {
+      ctx.session.waitingProof = null;
+      return ctx.reply('❌ টাস্কটি খুঁজে পাওয়া যায়নি।');
+    }
+
+    if (hasUserDoneTask(ctx.from.id, task.id)) {
+      ctx.session.waitingProof = null;
+      return ctx.reply('⚠️ তুমি এই কাজের প্রুফ ইতিমধ্যে জমা দিয়েছো! একই কাজ দ্বিতীয়বার করা যাবে না।');
+    }
+
     let photo = ctx.message.photo[ctx.message.photo.length - 1].file_id;
     await ctx.telegram.sendPhoto(ADMIN_ID, photo, {
       caption: '📥 নতুন প্রুফ!\n👤 ' + ctx.from.first_name + ' (' + ctx.from.id + ')\n📂 ' + task.cat + '\n📌 ' + task.name + '\n💰 ' + task.price + ' টাকা',
@@ -489,6 +555,7 @@ bot.on('photo', async (ctx) => {
         inline_keyboard: [[{ text: '✅ Approve', callback_data: 'ok_' + ctx.from.id + '_' + task.id + '_' + task.price }, { text: '❌ Reject', callback_data: 'no_' + ctx.from.id }]]
       }
     });
+
     let pid = Date.now();
     proofs.push({
       id: pid,
@@ -503,10 +570,15 @@ bot.on('photo', async (ctx) => {
       time: new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })
     });
     save('proofs.json', proofs);
-    await ctx.reply('✅ প্রুফ জমা হইছে!');
+
+    // প্রুফ জমা দেওয়ার পরই কাজটি ইউজারের জন্য লক করে দেওয়া
+    markTaskDone(ctx.from.id, task.id, ctx.from.first_name);
+
+    await ctx.reply('✅ প্রুফ জমা হইছে! এই কাজটি এখন তোমার লিস্ট থেকে লক হয়ে গেছে, দ্বিতীয়বার করতে পারবে না।');
     ctx.session.waitingProof = null;
     return;
   }
+
   if (ctx.session.waitingAd) {
     let ad = ads.find(x => x.id === ctx.session.waitingAd);
     let photo = ctx.message.photo[ctx.message.photo.length - 1].file_id;
@@ -575,7 +647,7 @@ bot.on('text', async (ctx) => {
 
   if (ctx.session.step === 'wd_amount') {
     let amt = parseInt(txt);
-    let u = users[ctx.from.id] || { balance: 0 };
+    let u = ensureUserObj(ctx.from.id, ctx.from.first_name);
     if (isNaN(amt) || amt < 30) return ctx.reply('❌ সর্বনিম্ন ৩০ টাকা দাও!');
     if (amt > (u.balance || 0)) return ctx.reply('❌ ব্যালেন্স ' + (u.balance || 0) + ' টাকা, ' + amt + ' নাই!');
     ctx.session.wd_amount = amt;
@@ -597,15 +669,18 @@ bot.action(/^pok_(\d+)$/, async (ctx) => {
   if (pr.status !== 'pending') return ctx.reply('❌ এই প্রুফটা আগেই ' + pr.status + ' হইছে!');
   pr.status = 'approved';
   save('proofs.json', proofs);
-  if (!users[pr.userId]) users[pr.userId] = { balance: 0, totalEarned: 0, name: pr.name };
-  users[pr.userId].balance = (users[pr.userId].balance || 0) + pr.price;
-  users[pr.userId].totalEarned = (users[pr.userId].totalEarned || 0) + pr.price;
+  let u = ensureUserObj(pr.userId, pr.name);
+  u.balance = (u.balance || 0) + pr.price;
+  u.totalEarned = (u.totalEarned || 0) + pr.price;
+  if (!u.completedTasks.map(String).includes(String(pr.taskId))) {
+    u.completedTasks.push(String(pr.taskId));
+  }
   save('users.json', users);
   try {
-    await ctx.telegram.sendMessage(pr.userId, '✅ Approve হইছে!\n\n📌 ' + pr.taskName + '\n💰 ' + pr.price + ' টাকা তোমার ব্যালেন্সে যোগ হইছে।\n💰 এখন ব্যালেন্স: ' + users[pr.userId].balance + ' টাকা');
+    await ctx.telegram.sendMessage(pr.userId, '✅ Approve হইছে!\n\n📌 ' + pr.taskName + '\n💰 ' + pr.price + ' টাকা তোমার ব্যালেন্সে যোগ হইছে।\n💰 এখন ব্যালেন্স: ' + u.balance + ' টাকা');
   } catch (e) { console.log('send fail', e.message); }
   try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
-  return ctx.reply('✅ Approve Done!\n👤 ' + pr.name + ' পাইছে ' + pr.price + ' টাকা\n💰 এখন তার ব্যালেন্স: ' + users[pr.userId].balance + ' টাকা\n🗑️ প্রুফটা তোমার সামনে থেকে ডিলিট হইছে।');
+  return ctx.reply('✅ Approve Done!\n👤 ' + pr.name + ' পাইছে ' + pr.price + ' টাকা\n💰 এখন তার ব্যালেন্স: ' + u.balance + ' টাকা\n🗑️ প্রুফটা তোমার সামনে থেকে ডিলিট হইছে।');
 });
 
 bot.action(/^prj_(\d+)$/, async (ctx) => {
@@ -626,7 +701,7 @@ bot.action(/^prj_(\d+)$/, async (ctx) => {
 // ===== WITHDRAW - বিকাশ / নগদ - FINAL =====
 bot.action('withdraw', async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
-  let u = users[ctx.from.id] || { balance: 0 };
+  let u = ensureUserObj(ctx.from.id, ctx.from.first_name);
   if ((u.balance || 0) < 30) return ctx.reply('❌ ব্যালেন্স: ' + (u.balance || 0) + ' টাকা\nসর্বনিম্ন: ৩০ টাকা\n৩০ টাকায় পাবা ২৬ টাকা (১৫% চার্জ)');
   return ctx.reply('💸 উইথড্র\n\n💰 ব্যালেন্স: ' + (u.balance || 0) + ' টাকা\nকোন মাধ্যমে টাকা নিবা?', {
     reply_markup: { inline_keyboard: [[{ text: '📱 বিকাশ', callback_data: 'w_bkash' }, { text: '📱 নগদ', callback_data: 'w_nagad' }]] }
@@ -650,7 +725,7 @@ bot.action('wd_submit', async (ctx) => {
   let method = s.wd_method || s.withdrawMethod || 'বিকাশ';
   let number = s.wd_number || s.withdrawNumber;
   if (!amt || !number) return ctx.reply('❌ তথ্য পাই নাই! আবার /start দিয়ে উইথড্র করো।');
-  let u = users[ctx.from.id] || { balance: 0 };
+  let u = ensureUserObj(ctx.from.id, ctx.from.first_name);
   if (amt > (u.balance || 0)) return ctx.reply('❌ ব্যালেন্সে এত টাকা নাই!');
   let net = Math.floor(amt * 0.85);
   let wid = Date.now();
@@ -666,7 +741,7 @@ bot.action('wd_submit', async (ctx) => {
     time: new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })
   });
   save('withdraws.json', withdraws);
-  users[ctx.from.id].balance = (u.balance || 0) - amt;
+  u.balance = (u.balance || 0) - amt;
   save('users.json', users);
   ctx.session = {};
   try {
@@ -729,11 +804,11 @@ bot.action(/^wrj_([0-9]+)$/, async (ctx) => {
   save('withdraws.json', withdraws);
   let uid = w._userId || w.userId;
   let amt = w._amount || w.amount || 0;
-  if (!users[uid]) users[uid] = { balance: 0 };
-  users[uid].balance = (users[uid].balance || 0) + amt;
+  let u = ensureUserObj(uid);
+  u.balance = (u.balance || 0) + amt;
   save('users.json', users);
   try {
-    await ctx.telegram.sendMessage(uid, '❌ আপনার withdraw টি reject হয়েছে!\n\n📌 আপনার account এ আপনার balance ফেরত দেওয়া হয়েছে।\n💰 ফেরত: ' + amt + ' Tk\n💰 এখন ব্যালেন্স: ' + users[uid].balance + ' Tk');
+    await ctx.telegram.sendMessage(uid, '❌ আপনার withdraw টি reject হয়েছে!\n\n📌 আপনার account এ আপনার balance ফেরত দেওয়া হয়েছে।\n💰 ফেরত: ' + amt + ' Tk\n💰 এখন ব্যালেন্স: ' + u.balance + ' Tk');
   } catch (e) {}
   try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
   return ctx.reply('❌ Reject Done!\n👤 ' + (w._name || w.name || 'User') + ' কে ' + amt + ' Tk ফেরত দেওয়া হইছে।\n🗑️ রিকোয়েস্টটা ডিলিট হইছে।');
@@ -809,7 +884,7 @@ bot.action('admin_back', async (ctx) => {
 // ===== PROFILE SYSTEM =====
 async function showProfile(ctx) {
   let uid = String(ctx.from.id);
-  let u = users[uid] || { balance: 0 };
+  let u = ensureUserObj(uid, ctx.from.first_name);
   let bal = u.balance || 0;
   let myWd = withdraws.filter(x => String(x._userId || x.userId) === uid && (x._status || x.status) === 'approved');
   let totalWd = myWd.reduce((s, x) => s + ((x._amount || x.amount) || 0), 0);
