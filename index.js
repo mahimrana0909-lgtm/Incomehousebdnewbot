@@ -16,6 +16,10 @@ const FORCE_CHANNEL_URL = 'https://t.me/BDFIRESQUAD1';
 const SUPPORT_USERNAME = '@EarnKingBD0';
 const SUPPORT_URL = 'https://t.me/EarnKingBD0';
 
+// ===== SESSION & CREATE TIMING CONFIG =====
+const NEW_GMAIL_SESSION_MS = 10 * 60 * 1000; // ১০ মিনিট
+const MIN_CREATE_WAIT_MS = 15 * 1000;       // ক্রিয়েট করার জন্য ন্যূনতম ১৫ সেকেন্ড সময়
+
 // ===== PROFILE TOP FIX - একদম উপরে, সবার আগে =====
 bot.use(async (ctx, next) => {
   try {
@@ -133,6 +137,15 @@ function saveSettings() {
   save('settings.json', settings);
 }
 
+// ===== SAFE MESSAGE DELETE HELPER =====
+async function safeDeleteMessage(ctx, chatId, messageId) {
+  try {
+    if (chatId && messageId) {
+      await ctx.telegram.deleteMessage(chatId, messageId);
+    }
+  } catch (e) {}
+}
+
 // ===== AUTO GENERATE NEW GMAIL USERNAME & PASSWORD =====
 function generateNewGmailCredentials(firstName, userId) {
   const cleanName = String(firstName || 'user')
@@ -167,28 +180,6 @@ function generateNewGmailCredentials(firstName, userId) {
   pass += lower[Math.floor(Math.random() * lower.length)];
 
   return { email, password: pass };
-}
-
-function verifyGeneratedNewGmail(entry) {
-  if (!entry || !entry.email || !entry.password) {
-    return { ok: false, reason: 'তথ্য অসম্পূর্ণ রয়েছে।' };
-  }
-  const emailLower = String(entry.email).trim().toLowerCase();
-  if (!emailLower.endsWith('@gmail.com') || emailLower.length < 15) {
-    return { ok: false, reason: 'জিমেইল ইউজারনেম ফরম্যাট সঠিক নয়।' };
-  }
-  if (String(entry.password).length < 8) {
-    return { ok: false, reason: 'পাসওয়ার্ডের দৈর্ঘ্য সঠিক নয়।' };
-  }
-  const duplicate = newGmails.some(
-    x => x.id !== entry.id &&
-      String(x.email).toLowerCase() === emailLower &&
-      x.status !== 'rejected'
-  );
-  if (duplicate) {
-    return { ok: false, reason: 'এই জিমেইলটি ইতিমধ্যে জমা হয়েছে।' };
-  }
-  return { ok: true };
 }
 
 // ===== HELPER: LIMIT & AUTO DELETE FOR LIMITED TASKS =====
@@ -458,66 +449,58 @@ bot.action('check_join', async (ctx) => {
 
   const pendingRef = ctx.session.pendingRefId || null;
   ctx.session.pendingRefId = null;
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
   return completeUserStart(ctx, id, ctx.from.first_name, pendingRef);
 });
 
-// ===== OPEN NEW GMAIL CREATOR FLOW =====
-async function openNewGmailCreator(ctx) {
+// ===== OPEN NEW GMAIL CREATOR FLOW (10 MIN SESSION + AUTO CLEANUP) =====
+async function openNewGmailCreator(ctx, forceNew = false) {
   if (!ctx.session) ctx.session = {};
   ctx.session.gmailStep = null;
   ctx.session.tempGmail = null;
 
+  const now = Date.now();
   const rate = formatTk(settings.newGmailRate || 12);
-  const existingDraft = ctx.session.generatedNewGmail;
+  let draft = ctx.session.generatedNewGmail;
 
-  if (existingDraft && existingDraft.email && existingDraft.password) {
-    return ctx.reply(
-      '🆕 *নিউ জিমেইল সেল (অটো জেনারেটেড)*\n\n' +
-      '💰 রেট: *' + rate + ' টাকা* / পিস\n\n' +
-      '📧 *জিমেইল ইউজারনেম:* `' + existingDraft.email + '`\n' +
-      '🔑 *পাসওয়ার্ড:* `' + existingDraft.password + '`\n\n' +
-      '১️⃣ উপরের জিমেইল ও পাসওয়ার্ড কপি করে নতুন জিমেইল খুলুন\n' +
-      '২️⃣ খোলা হয়ে গেলে নিচে *"আমি জিমেইল খুলছি"* বাটনে চাপ দিন',
-      {
-        parse_mode: 'Markdown',
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: '✅ আমি জিমেইল খুলছি', callback_data: 'confirm_new_gmail_created' },
-              { text: '🔄 নতুন ইউজারনেম নিন', callback_data: 'regen_new_gmail' }
-            ],
-            [
-              { text: '❌ বাতিল করুন', callback_data: 'cancel_new_gmail' }
-            ]
-          ]
-        }
-      }
-    );
+  if (draft && draft.createdAt && (now - draft.createdAt > NEW_GMAIL_SESSION_MS)) {
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, draft.messageId);
+    ctx.session.generatedNewGmail = null;
+    draft = null;
+    await ctx.reply('⏰ ১০ মিনিট সময় শেষ হয়ে যাওয়ায় আগের জিমেইল সেশনটি মুছে ফেলা হয়েছে। নতুন জিমেইল তৈরি করা হচ্ছে...');
   }
 
-  const creds = generateNewGmailCredentials(ctx.from.first_name, ctx.from.id);
-  const draft = {
-    email: creds.email,
-    password: creds.password,
-    createdAt: Date.now()
-  };
-  ctx.session.generatedNewGmail = draft;
+  if (forceNew && draft && draft.messageId) {
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, draft.messageId);
+  }
 
-  return ctx.reply(
-    '🆕 *নিউ জিমেইল সেল (অটো জেনারেটেড)*\n\n' +
-    '💰 রেট: *' + rate + ' টাকা* / পিস\n\n' +
-    '📧 *জিমেইল ইউজারনেম:* `' + draft.email + '`\n' +
-    '🔑 *পাসওয়ার্ড:* `' + draft.password + '`\n\n' +
-    '১️⃣ উপরের জিমেইল ও পাসওয়ার্ড কপি করে নতুন জিমেইল খুলুন\n' +
-    '২️⃣ খোলা হয়ে গেলে নিচে *"আমি জিমেইল খুলছি"* বাটনে চাপ দিন',
+  if (!draft || forceNew) {
+    const creds = generateNewGmailCredentials(ctx.from.first_name, ctx.from.id);
+    draft = {
+      name: ctx.from.first_name || 'User',
+      email: creds.email,
+      password: creds.password,
+      createdAt: now,
+      expiresAt: now + NEW_GMAIL_SESSION_MS,
+      messageId: null
+    };
+  }
+
+  const sentMsg = await ctx.reply(
+    '🆕 *নিউ জিমেইল সেল*\n\n' +
+    '👤 নাম: *' + draft.name + '*\n' +
+    '📧 ইউজারনেম: `' + draft.email + '`\n' +
+    '🔑 পাসওয়ার্ড: `' + draft.password + '`\n' +
+    '💰 রেট: *' + rate + ' টাকা*\n' +
+    '⏳ সময়: *১০ মিনিট*\n\n' +
+    'উপরের ইউজারনেম ও পাসওয়ার্ড দিয়ে জিমেইল খুলে নিচে *"আমি ক্রিয়েট করছি"* বাটনে চাপ দিন।',
     {
       parse_mode: 'Markdown',
       reply_markup: {
         inline_keyboard: [
           [
-            { text: '✅ আমি জিমেইল খুলছি', callback_data: 'confirm_new_gmail_created' },
-            { text: '🔄 নতুন ইউজারনেম নিন', callback_data: 'regen_new_gmail' }
+            { text: '✅ আমি ক্রিয়েট করছি', callback_data: 'confirm_new_gmail_created' },
+            { text: '🔄 পরিবর্তন করুন', callback_data: 'regen_new_gmail' }
           ],
           [
             { text: '❌ বাতিল করুন', callback_data: 'cancel_new_gmail' }
@@ -526,40 +509,50 @@ async function openNewGmailCreator(ctx) {
       }
     }
   );
+
+  draft.messageId = sentMsg.message_id;
+  ctx.session.generatedNewGmail = draft;
+  return sentMsg;
 }
 
-bot.hears('🆕 নিউ জিমেইল সেল', (ctx) => openNewGmailCreator(ctx));
+bot.hears('🆕 নিউ জিমেইল সেল', (ctx) => openNewGmailCreator(ctx, false));
 
 bot.action('regen_new_gmail', async (ctx) => {
-  try { await ctx.answerCbQuery('নতুন জিমেইল তৈরি হচ্ছে...'); } catch (e) {}
-  if (!ctx.session) ctx.session = {};
-  const creds = generateNewGmailCredentials(ctx.from.first_name, ctx.from.id);
-  ctx.session.generatedNewGmail = {
-    email: creds.email,
-    password: creds.password,
-    createdAt: Date.now()
-  };
-  return openNewGmailCreator(ctx);
+  try { await ctx.answerCbQuery('পরিবর্তন হচ্ছে...'); } catch (e) {}
+  return openNewGmailCreator(ctx, true);
 });
 
 bot.action('cancel_new_gmail', async (ctx) => {
   try { await ctx.answerCbQuery('বাতিল করা হয়েছে'); } catch (e) {}
+  const draft = ctx.session && ctx.session.generatedNewGmail;
+  await safeDeleteMessage(
+    ctx,
+    ctx.chat && ctx.chat.id,
+    (draft && draft.messageId) || (ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id)
+  );
   if (ctx.session) ctx.session.generatedNewGmail = null;
-  return ctx.reply('❌ নিউ জিমেইল সেল প্রক্রিয়া বাতিল করা হয়েছে।', mainKb());
+  return ctx.reply('❌ নিউ জিমেইল সেল বাতিল করা হয়েছে।', mainKb());
 });
 
 bot.action('confirm_new_gmail_created', async (ctx) => {
-  try { await ctx.answerCbQuery('ভেরিফাই করা হচ্ছে...'); } catch (e) {}
+  try { await ctx.answerCbQuery('যাচাই করা হচ্ছে...'); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   const draft = ctx.session.generatedNewGmail;
+  const now = Date.now();
 
   if (!draft || !draft.email || !draft.password) {
-    return ctx.reply('❌ আগে "🆕 নিউ জিমেইল সেল" থেকে জিমেইল ইউজারনেম ও পাসওয়ার্ড নিন।', mainKb());
+    return ctx.reply('❌ আগে "🆕 নিউ জিমেইল সেল" থেকে ইউজারনেম ও পাসওয়ার্ড নিন।', mainKb());
   }
 
-  const check = verifyGeneratedNewGmail(draft);
-  if (!check.ok) {
-    return ctx.reply('❌ ভেরিফিকেশন ব্যর্থ হয়েছে: ' + check.reason);
+  if (draft.createdAt && (now - draft.createdAt > NEW_GMAIL_SESSION_MS)) {
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, draft.messageId);
+    ctx.session.generatedNewGmail = null;
+    return ctx.reply('⏰ ১০ মিনিট সময় পার হয়ে গেছে! আবার "🆕 নিউ জিমেইল সেল" চাপ দিয়ে নতুন করে শুরু করুন।', mainKb());
+  }
+
+  if (draft.createdAt && (now - draft.createdAt < MIN_CREATE_WAIT_MS)) {
+    const remSec = Math.ceil((MIN_CREATE_WAIT_MS - (now - draft.createdAt)) / 1000);
+    return ctx.reply('⚠️ আপনি এখনো জিমেইল ক্রিয়েট করার মতো সময় নেননি! কমপক্ষে ' + remSec + ' সেকেন্ড পরে ক্রিয়েট করে চাপ দিন।');
   }
 
   const rate = roundMoney(settings.newGmailRate || 12);
@@ -575,21 +568,26 @@ bot.action('confirm_new_gmail_created', async (ctx) => {
     email: draft.email,
     password: draft.password,
     rate: rate,
-    verifiedByBot: true,
     status: 'pending',
     time: timeStr
   };
 
   newGmails.push(entry);
   save('new_gmails.json', newGmails);
+
+  await safeDeleteMessage(
+    ctx,
+    ctx.chat && ctx.chat.id,
+    draft.messageId || (ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id)
+  );
   ctx.session.generatedNewGmail = null;
 
   try {
     await ctx.telegram.sendMessage(
       ADMIN_ID,
-      '🔢 সিরিয়াল #' + serialNo + '\n🆕 *নতুন জিমেইল ভেরিফাইড রিকোয়েস্ট!*\n\n' +
-      '👤 ইউজার: ' + entry.name + ' (`' + entry.userId + '`)\n' +
-      '📧 জিমেইল: `' + entry.email + '`\n' +
+      '🔢 সিরিয়াল #' + serialNo + '\n🆕 *নতুন জিমেইল রিকোয়েস্ট*\n\n' +
+      '👤 নাম: ' + entry.name + ' (`' + entry.userId + '`)\n' +
+      '📧 ইউজারনেম: `' + entry.email + '`\n' +
       '🔑 পাসওয়ার্ড: `' + entry.password + '`\n' +
       '💰 রেট: *' + formatTk(rate) + ' টাকা*\n' +
       '🕒 সময়: ' + timeStr + '\n🆔 ID: ' + gid,
@@ -610,12 +608,8 @@ bot.action('confirm_new_gmail_created', async (ctx) => {
   }
 
   return ctx.reply(
-    '✅ *ভেরিফিকেশন সম্পন্ন হয়েছে এবং অ্যাডমিনের কাছে পাঠানো হয়েছে!* (সিরিয়াল #' + serialNo + ')\n\n' +
-    '📧 জিমেইল: `' + entry.email + '`\n' +
-    '🔑 পাসওয়ার্ড: `' + entry.password + '`\n' +
-    '💰 নির্ধারিত রেট: *' + formatTk(rate) + ' টাকা*\n' +
-    '⏳ অ্যাডমিন চেক করে Approve করলে আপনার ব্যালেন্সে টাকা যোগ হয়ে যাবে।',
-    { parse_mode: 'Markdown', ...mainKb() }
+    '✅ আপনার জিমেইল রিকোয়েস্ট অ্যাডমিনের কাছে পাঠানো হয়েছে! (সিরিয়াল #' + serialNo + ')\n⏳ অ্যাডমিন Approve করলে ব্যালেন্সে টাকা যোগ হবে।',
+    mainKb()
   );
 });
 
@@ -761,7 +755,7 @@ bot.action(/^u([1-9]|10|11|12)$/, async (ctx) => {
   let cat = catOf('c' + ctx.match[1]);
 
   if (cat === '🆕 নিউ জিমেইল সেল') {
-    return openNewGmailCreator(ctx);
+    return openNewGmailCreator(ctx, false);
   }
 
   if (cat === '💼 মাইক্রো জব') {
@@ -946,7 +940,7 @@ bot.action(/^auto_ch_([0-9]+)$/, async (ctx) => {
     } catch (e) {}
   }
 
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 
   return ctx.reply(
     '✅ চ্যানেল জয়েন ভেরিফাই সফল হয়েছে!\n\n📌 কাজ: ' + task.name +
@@ -1117,8 +1111,8 @@ bot.action('new_gmail_list', async (ctx) => {
     await ctx.telegram.sendMessage(
       ctx.from.id,
       '🔢 সিরিয়াল #' + sl + '\n🆕 *নিউ জিমেইল রিকোয়েস্ট*\n\n' +
-      '👤 ইউজার: ' + g.name + ' (`' + g.userId + '`)\n' +
-      '📧 জিমেইল: `' + g.email + '`\n' +
+      '👤 নাম: ' + g.name + ' (`' + g.userId + '`)\n' +
+      '📧 ইউজারনেম: `' + g.email + '`\n' +
       '🔑 পাসওয়ার্ড: `' + g.password + '`\n' +
       '💰 রেট: ' + formatTk(g.rate) + ' টাকা\n' +
       '🕒 সময়: ' + g.time + '\n🆔 ID: ' + g.id,
@@ -1142,7 +1136,7 @@ bot.action(/^ngok_(\d+)$/, async (ctx) => {
   const gid = ctx.match[1];
   const g = newGmails.find(x => String(x.id) === String(gid));
   if (!g || g.status !== 'pending') {
-    try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
     return;
   }
 
@@ -1158,14 +1152,14 @@ bot.action(/^ngok_(\d+)$/, async (ctx) => {
   try {
     await ctx.telegram.sendMessage(
       g.userId,
-      '✅ আপনার নিউ জিমেইল কাজটি অ্যাপ্রুভ হয়েছে!\n\n📧 জিমেইল: `' + g.email + '`' +
+      '✅ আপনার নিউ জিমেইল কাজটি অ্যাপ্রুভ হয়েছে!\n\n📧 ইউজারনেম: `' + g.email + '`' +
       '\n💰 যোগ হয়েছে: ' + formatTk(reward) + ' টাকা' +
       '\n💰 বর্তমান ব্যালেন্স: ' + formatTk(u.balance) + ' টাকা',
       { parse_mode: 'Markdown' }
     );
   } catch (e) {}
 
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 });
 
 bot.action(/^ngrj_(\d+)$/, async (ctx) => {
@@ -1173,7 +1167,7 @@ bot.action(/^ngrj_(\d+)$/, async (ctx) => {
   const gid = ctx.match[1];
   const g = newGmails.find(x => String(x.id) === String(gid));
   if (!g || g.status !== 'pending') {
-    try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
     return;
   }
 
@@ -1183,12 +1177,12 @@ bot.action(/^ngrj_(\d+)$/, async (ctx) => {
   try {
     await ctx.telegram.sendMessage(
       g.userId,
-      '❌ আপনার নিউ জিমেইল কাজটি রিজেক্ট হয়েছে!\n\n📧 জিমেইল: `' + g.email + '`',
+      '❌ আপনার নিউ জিমেইল কাজটি রিজেক্ট হয়েছে!\n\n📧 ইউজারনেম: `' + g.email + '`',
       { parse_mode: 'Markdown' }
     );
   } catch (e) {}
 
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 });
 
 // ===== ADMIN: MICRO JOB ACTIONS =====
@@ -1270,7 +1264,7 @@ bot.action(/^gmok_(\d+)$/, async (ctx) => {
   const gid = ctx.match[1];
   const g = gmails.find(x => String(x.id) === String(gid));
   if (!g || g.status !== 'pending') {
-    try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
     return;
   }
 
@@ -1292,7 +1286,7 @@ bot.action(/^gmok_(\d+)$/, async (ctx) => {
     );
   } catch (e) {}
 
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 });
 
 bot.action(/^gmrj_(\d+)$/, async (ctx) => {
@@ -1300,7 +1294,7 @@ bot.action(/^gmrj_(\d+)$/, async (ctx) => {
   const gid = ctx.match[1];
   const g = gmails.find(x => String(x.id) === String(gid));
   if (!g || g.status !== 'pending') {
-    try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
     return;
   }
 
@@ -1314,7 +1308,7 @@ bot.action(/^gmrj_(\d+)$/, async (ctx) => {
     );
   } catch (e) {}
 
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 });
 
 // ===== ADMIN: PROOF QUEUE BY CATEGORY =====
@@ -1444,13 +1438,13 @@ bot.action(/^adok_([0-9]+)_([0-9.]+)$/, async (ctx) => {
   u.totalEarned = roundMoney((u.totalEarned || 0) + r);
   save('users.json', users);
   try { await ctx.telegram.sendMessage(uid, '✅ আপনার কাজটি অ্যাপ্রুভ হয়েছে! ' + formatTk(r) + ' টাকা যোগ হইছে।'); } catch (e) {}
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 });
 
 bot.action(/^adrej_([0-9]+)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   try { await ctx.telegram.sendMessage(ctx.match[1], '❌ আপনার কাজটি রিজেক্ট হয়েছে!'); } catch (e) {}
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 });
 
 // ===== WITHDRAW =====
@@ -1831,7 +1825,7 @@ bot.action(/^pok_(\d+)$/, async (ctx) => {
   let pid = ctx.match[1];
   let pr = proofs.find(x => String(x.id) === String(pid));
   if (!pr || pr.status !== 'pending') {
-    try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
     return;
   }
 
@@ -1870,7 +1864,7 @@ bot.action(/^pok_(\d+)$/, async (ctx) => {
     );
   } catch (e) { console.log('send fail', e.message); }
 
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 });
 
 bot.action(/^prj_(\d+)$/, async (ctx) => {
@@ -1878,7 +1872,7 @@ bot.action(/^prj_(\d+)$/, async (ctx) => {
   let pid = ctx.match[1];
   let pr = proofs.find(x => String(x.id) === String(pid));
   if (!pr || pr.status !== 'pending') {
-    try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
     return;
   }
 
@@ -1892,7 +1886,7 @@ bot.action(/^prj_(\d+)$/, async (ctx) => {
     );
   } catch (e) { console.log('send fail', e.message); }
 
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
 });
 
 // ===== WITHDRAW - বিকাশ / নগদ - FINAL =====
@@ -2005,7 +1999,7 @@ bot.action(/^wap_([0-9]+)$/, async (ctx) => {
   try {
     await ctx.telegram.sendMessage(uid, '✅ আপনার withdraw টি সফল হয়েছে!\n\n📱 মেথড: ' + method + '\n📞 নাম্বার: ' + num + '\n💰 উইথড্র: ' + formatTk(amt) + ' Tk\n💸 পাইছেন: ' + formatTk(net) + ' Tk\n📤 টাকা পাঠাই দেওয়া হইছে, চেক করো।');
   } catch (e) {}
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
   return ctx.reply('✅ Approve Done!\n👤 ' + nm + ' কে ' + formatTk(net) + ' Tk পাঠাই দাও\n📱 ' + method + ': ' + num + '\n🗑️ রিকোয়েস্টটা ডিলিট হইছে।');
 });
 
@@ -2025,7 +2019,7 @@ bot.action(/^wrj_([0-9]+)$/, async (ctx) => {
   try {
     await ctx.telegram.sendMessage(uid, '❌ আপনার withdraw টি reject হয়েছে!\n\n📌 আপনার account এ আপনার balance ফেরত দেওয়া হয়েছে।\n💰 ফেরত: ' + formatTk(amt) + ' Tk\n💰 এখন ব্যালেন্স: ' + formatTk(u.balance) + ' Tk');
   } catch (e) {}
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
   return ctx.reply('❌ Reject Done!\n👤 ' + (w._name || w.name || 'User') + ' কে ' + formatTk(amt) + ' Tk ফেরত দেওয়া হইছে।\n🗑️ রিকোয়েস্টটা ডিলিট হইছে।');
 });
 
@@ -2090,7 +2084,7 @@ bot.action('ref_custom', async (ctx) => {
 
 bot.action('admin_back', async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
-  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
   return ctx.reply('⬅️ /admin লিখে অ্যাডমিন প্যানেলে যাও');
 });
 
