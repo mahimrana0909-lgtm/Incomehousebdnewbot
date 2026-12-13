@@ -28,12 +28,12 @@ let tasks=load('tasks.json',[]);
 let ads=load('ads.json',[]);
 let withdraws=load('withdraws.json',[]);
 let proofs=load('proofs.json',[]);
-function mainKb(){ return {reply_markup:{keyboard:[[{text:'📋 মাইক্রো টাস্ক'}],[{text:'👥 রেফার'},{text:' সাপোর্ট'}],[{text:'💰 ব্যালেন্স'},{text:'💸 উইথড্র'}],[{text:'👤 প্রোফাইল'}],[{text:'🎬 অ্যাড দেখুন'}]],resize_keyboard:true}}; }
+function mainKb(){ return {reply_markup:{keyboard:[[{text:'📋 মাইক্রো টাস্ক'}],[{text:'👥 রেফার'},{text:'🛠️ সাপোর্ট'}],[{text:'💰 ব্যালেন্স'},{text:'💸 উইথড্র'}],[{text:'👤 প্রোফাইল'}],[{text:'🎬 অ্যাড দেখুন'}]],resize_keyboard:true}}; }
 bot.start((ctx)=>{ if(!ctx.session) ctx.session={}; let id=ctx.from.id; if(!users[id]){ users[id]={balance:0,name:ctx.from.first_name}; save('users.json',users); } ctx.reply('👋 স্বাগতম Income House BD তে!\n💰 ব্যালেন্স: '+users[id].balance+' Tk\n\n👇 নিচ থেকে বাছো:', mainKb()); });
 bot.hears('📋 মাইক্রো টাস্ক', (ctx)=>{ let btns=CATS.map((c,i)=>[{text:c, callback_data:'u'+(i+1)}]); ctx.reply('✨ প্রিমিয়াম টাস্ক ✨\n👇 ক্যাটাগরি বাছো:', {reply_markup:{inline_keyboard:btns}}); });
 bot.hears('💰 ব্যালেন্স', (ctx)=>{ let u=users[ctx.from.id]||{balance:0}; ctx.reply('💰 ব্যালেন্স: '+u.balance+' টাকা'); });
 bot.hears('👥 রেফার', (ctx)=>{ ctx.reply('👥 রেফার লিংক:\nhttps://t.me/Incomehousebd_new_bot?start='+ctx.from.id+'\n\n🎁 প্রতি রেফারে '+settings.referBonus+' টাকা'); });
-bot.hears('? সাপোর্ট', (ctx)=>{ ctx.reply(' সাপোর্ট\n\nকোনো সমস্যা হইলে সরাসরি মেসেজ করো:\n👉 @EarnKingBD0\n\nhttps://t.me/EarnKingBD0'); });
+bot.on('text', (ctx)=>{ if(ctx.message.text && ctx.message.text.includes('সাপোর্ট')){ ctx.reply('🛠️ সাপোর্ট\n\nকোনো সমস্যা হইলে সরাসরি মেসেজ করো:\n👉 @EarnKingBD0\n\nhttps://t.me/EarnKingBD0'); } });
 bot.hears('💸 উইথড্র', (ctx)=>{ let u=users[ctx.from.id]||{balance:0}; if(u.balance<30) return ctx.reply('❌ ব্যালেন্স: '+u.balance+' টাকা\nসর্বনিম্ন: ৩০ টাকা\n৩০ টাকায় পাবা ২৬ টাকা (১৫% চার্জ)'); ctx.reply('💸 উইথড্র\n💰 ব্যালেন্স: '+u.balance+' টাকা\n👇 মেথড বাছো:', {reply_markup:{inline_keyboard:[[{text:'📲 নগদ',callback_data:'wd_nagad'},{text:'💗 বিকাশ',callback_data:'wd_bkash'}]]}}); });
 bot.hears('🎬 অ্যাড দেখুন', (ctx)=>{ if(!ads.length) return ctx.reply('এখন কোনো অ্যাড নাই।'); let ad=ads[0]; if(!ctx.session) ctx.session={}; ctx.session.waitingAd=ad.id; ctx.reply('🎬 '+ad.title+'\n💰 পাবা: '+ad.reward+' টাকা\n\nলিংকে গিয়ে দেখো, স্ক্রিনশট পাঠাও', {reply_markup:{inline_keyboard:[[{text:'🔗 অ্যাড দেখো',url:ad.link}]]}}); });
 bot.command('admin', (ctx)=>{ if(ctx.from.id!==ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!'); let btns=CATS.map((c,i)=>[{text:c,callback_data:'a'+(i+1)}]); btns.push([{text:'💸 উইথড্র লিস্ট',callback_data:'awd'}]); btns.push([{text:'🎁 Refer Bonus',callback_data:'arefer'}]); btns.push([{text:'🎬 অ্যাড লিস্ট',callback_data:'aad'}]); btns.push([{text:'📊 রিপোর্ট',callback_data:'arep'}]); ctx.reply('🛠 অ্যাডমিন প্যানেল\n👇 ক্যাটাগরি বাছো:', {reply_markup:{inline_keyboard:btns}}); });
