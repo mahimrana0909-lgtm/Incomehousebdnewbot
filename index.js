@@ -177,5 +177,18 @@ bot.catch((err, ctx)=>{ console.log('Bot error, but NOT crashing:', err.message)
 function filterGroupId(id){ return String(id).startsWith('-'); }
 process.on('unhandledRejection', (e)=>{ console.log('Unhandled, but NOT crashing:', e.message); });
 process.on('uncaughtException', (e)=>{ console.log('Uncaught, but NOT crashing:', e.message); });
+bot.on('text', (ctx) => {
+  let t = ctx.message.text || '';
+  if (t.includes('/admin')) {
+    if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');
+    return ctx.reply('🛠️ অ্যাডমিন প্যানেল');
+  }
+  if (t.includes('উইথড্র')) {
+    return ctx.reply('💸 উইথড্র\nতোমার ব্যালেন্স: ' + users[ctx.from.id].balance + ' টাকা');
+  }
+  if (t.includes('অ্যাড দেখুন')) {
+    return ctx.reply('🎬 অ্যাড দেখুন\nঅ্যাড দেখে ইনকাম করো!');
+  }
+});
 bot.launch();
 console.log('Server is running on port 3000');
