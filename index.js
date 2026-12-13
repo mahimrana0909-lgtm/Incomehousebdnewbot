@@ -3,7 +3,15 @@ http.createServer((req,res)=>{res.writeHead(200);res.end('Bot is running');}).li
 const { Telegraf, session } = require('telegraf');
 const fs = require('fs');
 const bot = new Telegraf(process.env.BOT_TOKEN);
-
+bot.on('text', (ctx, next) => {
+  let t = ctx.message.text || '';
+  if (t.includes('/admin')) {
+    if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');
+    return ctx.reply('🛠️ অ্যাডমিন প্যানেল');
+  }
+  // উইথড্র আর অ্যাড দেখুন কে আটকাইবো না, আগের আসল কোডে যাইতে দিবো
+  return next();
+});
 // ===== PROFILE TOP FIX - একদম উপরে, সবার আগে =====
 bot.use(async (ctx, next)=>{
   try{
