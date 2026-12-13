@@ -1,4 +1,5 @@
-require('dotenv').config();
+const http = require('http');
+http.createServer((req,res)=>{res.writeHead(200);res.end('Bot is running');}).listen(process.env.PORT || 10000);require('dotenv').config();
 const { Telegraf, session } = require('telegraf');
 const fs = require('fs');
 const bot = new Telegraf(process.env.BOT_TOKEN);
