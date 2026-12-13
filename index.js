@@ -27,6 +27,43 @@ let users=load('users.json',{});
 let tasks=load('tasks.json',[]);
 let ads=load('ads.json',[]);
 let withdraws=load('withdraws.json',[]);
+bot.on('text', async (ctx, next) => {
+  let t = (ctx.message.text || '').trim();
+  if (t.includes('/admin')) {
+    if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');
+    return ctx.reply('🛠️ অ্যাডমিন প্যানেল\n\nমোট ইউজার: ' + Object.keys(users).length);
+  }
+  if (ctx.session && ctx.session.waitingFor === 'withdraw_number') {
+    ctx.session.withdrawNumber = t;
+    ctx.session.waitingFor = 'withdraw_amount';
+    return ctx.reply('✅ নাম্বার সেভ হইছে: ' + t + '\n\nএখন কত টাকা উইথড্র করবা? লিখো');
+  }
+  if (ctx.session && ctx.session.waitingFor === 'withdraw_amount') {
+    let amount = parseInt(t);
+    let bal = (users[ctx.from.id] && users[ctx.from.id].balance) || 0;
+    if (!amount || amount < 100) return ctx.reply('❌ মিনিমাম 100 টাকা!');
+    if (amount > bal) return ctx.reply('❌ ব্যালেন্সে এত টাকা নাই! ব্যালেন্স: ' + bal);
+    ctx.session.waitingFor = null;
+    let method = ctx.session.withdrawMethod || 'বিকাশ';
+    let num = ctx.session.withdrawNumber;
+    try {
+      await ctx.telegram.sendMessage(ADMIN_ID, `🔔 নতুন উইথড্র!\n👤 ${ctx.from.first_name} (${ctx.from.id})\n💳 ${method}\n📱 ${num}\n💰 ${amount}`, { reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'approve_' + ctx.from.id + '_' + amount }, { text: '❌ Reject', callback_data: 'reject_' + ctx.from.id + '_' + amount }]] } });
+    } catch(e) {}
+    return ctx.reply('✅ রিকোয়েস্ট পাঠানো হইছে!\nমেথড: ' + method + '\nনাম্বার: ' + num + '\nটাকা: ' + amount);
+  }
+  if (t.includes('থড্র')) {
+    let bal = (users[ctx.from.id] && users[ctx.from.id].balance) || 0;
+    return ctx.reply('💸 উইথড্র\nব্যালেন্স: ' + bal + ' টাকা\nমিনিমাম: 100 টাকা\n\nকোন মেথডে নিবা?', { reply_markup: { inline_keyboard: [[{ text: '💗 বিকাশ', callback_data: 'withdraw_bkash' }, { text: '🧡 নগদ', callback_data: 'withdraw_nagad' }]] } });
+  }
+  if (t.includes('অ্যাড')) {
+    return ctx.reply('🎬 অ্যাড দেখুন\nঅ্যাড দেখে ইনকাম করো!');
+  }
+  return next();
+});
+bot.action('withdraw_bkash', (ctx) => { ctx.session.withdrawMethod = 'বিকাশ'; ctx.session.waitingFor = 'withdraw_number'; ctx.answerCbQuery(); return ctx.reply('💗 বিকাশ সিলেক্ট করছো\nতোমার বিকাশ নাম্বারটা পাঠাও'); });
+bot.action('withdraw_nagad', (ctx) => { ctx.session.withdrawMethod = 'নগদ'; ctx.session.waitingFor = 'withdraw_number'; ctx.answerCbQuery(); return ctx.reply('🧡 নগদ সিলেক্ট করছো\nতোমার নগদ নাম্বারটা পাঠাও'); });
+bot.action(/approve_(\d+)_(\d+)/, async (ctx) => { if (ctx.from.id !== ADMIN_ID) return ctx.answerCbQuery('তুমি অ্যাডমিন না!'); let uid = ctx.match[1]; let amt = parseInt(ctx.match[2]); if (users[uid]) { users[uid].balance -= amt; users[uid].totalWithdraw = (users[uid].totalWithdraw || 0) + amt; save('users.json', users); } await ctx.answerCbQuery('Approved!'); await ctx.editMessageText('✅ Approved: ' + amt + ' টাকা'); try { await ctx.telegram.sendMessage(uid, '✅ তোমার ' + amt + ' টাকা উইথড্র অ্যাপ্রুভ হইছে!'); } catch(e) {} });
+bot.action(/reject_(\d+)_(\d+)/, async (ctx) => { if (ctx.from.id !== ADMIN_ID) return ctx.answerCbQuery('তুমি অ্যাডমিন না!'); let uid = ctx.match[1]; let amt = ctx.match[2]; await ctx.answerCbQuery('Rejected!'); await ctx.editMessageText('❌ Rejected: ' + amt + ' টাকা'); try { await ctx.telegram.sendMessage(uid, '❌ তোমার ' + amt + ' টাকা উইথড্র রিজেক্ট হইছে!'); } catch(e) {} });
 let proofs=load('proofs.json',[]);
 function mainKb(){ return {reply_markup:{keyboard:[[{text:'📋 মাইক্রো টাস্ক'}],[{text:'👥 রেফার'},{text:'🛠️ সাপোর্ট'}],[{text:'💰 ব্যালেন্স'},{text:'💸 উইথড্র'}],[{text:'👤 প্রোফাইল'}],[{text:'🎬 অ্যাড দেখুন'}]],resize_keyboard:true}}; }
 bot.start((ctx)=>{ if(!ctx.session) ctx.session={}; let id=ctx.from.id; if(!users[id]){ users[id]={balance:0,name:ctx.from.first_name}; save('users.json',users); } ctx.reply('👋 স্বাগতম Income House BD তে!\n💰 ব্যালেন্স: '+users[id].balance+' Tk\n\n👇 নিচ থেকে বাছো:', mainKb()); });
