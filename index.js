@@ -1,234 +1,791 @@
 const http = require('http');
-http.createServer((req,res)=>{res.writeHead(200);res.end('Bot is running');}).listen(process.env.PORT || 10000);require('dotenv').config();
+http.createServer((req, res) => {
+  res.writeHead(200);
+  res.end('Bot is running');
+}).listen(process.env.PORT || 10000);
+
+require('dotenv').config();
 const { Telegraf, session } = require('telegraf');
 const fs = require('fs');
+
 const bot = new Telegraf(process.env.BOT_TOKEN);
 
 // ===== PROFILE TOP FIX - একদম উপরে, সবার আগে =====
-bot.use(async (ctx, next)=>{
-  try{
+bot.use(async (ctx, next) => {
+  try {
     const txt = ctx.message && ctx.message.text ? ctx.message.text.trim() : '';
-    if(txt === '👤 প্রোফাইল'){
+    if (txt === '👤 প্রোফাইল') {
       console.log('PROFILE PRESSED by', ctx.from.id);
       await showProfile(ctx);
       return;
     }
-  }catch(e){ console.log('Profile top error:', e.message); }
+  } catch (e) {
+    console.log('Profile top error:', e.message);
+  }
   return next();
 });
+
 bot.use(session());
+
 const ADMIN_ID = 8994879243;
-const CATS=['📢 চ্যানেল জয়েন','👍 ফেসবুক ফলো','❤️ ফেসবুক লাইক','💬 ফেসবুক কমেন্ট','👍 ইউটিউব লাইক','💬 ইউটিউব কমেন্ট','➕ টিকটক ফলো','❤️ টিকটক লাইক'];
-function codeOf(cat){ return 'c'+(CATS.indexOf(cat)+1); }
-function catOf(code){ return CATS[parseInt(code.replace('c',''))-1]||code; }
-function load(f,d){ try{ return JSON.parse(fs.readFileSync(f)); }catch(e){ return d; } }
-function save(f,d){ fs.writeFileSync(f, JSON.stringify(d,null,2)); }
-let users=load('users.json',{});
-let tasks=load('tasks.json',[]);
-let ads=load('ads.json',[]);
-let withdraws=load('withdraws.json',[]);
-bot.on('text', async (ctx, next) => {
-  let t = (ctx.message.text || '').trim();
-  if (t.includes('/admin')) {
-    if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');return ctx.reply('🛠️ অ্যাডমিন প্যানেল\n\n👤 তুমি অ্যাডমিন\n📊 মোট ইউজার: ' + Object.keys(users).length + '\n💸 মোট উইথড্র রিকোয়েস্ট: ' + withdraws.length, { reply_markup: { inline_keyboard: [
-  [{ text: '👥 ইউজার লিস্ট', callback_data: 'admin_users' }, { text: '💸 উইথড্র লিস্ট', callback_data: 'admin_withdraws' }],
-  [{ text: '📝 টাস্ক লিস্ট', callback_data: 'admin_tasks' }, { text: '🎬 অ্যাড লিস্ট', callback_data: 'admin_ads' }],
-  [{ text: '💰 ব্যালেন্স দাও', callback_data: 'admin_addbal' }, { text: '📢 ব্রডকাস্ট', callback_data: 'admin_broadcast' }],
-  [{ text: '⚙️ সেটিং', callback_data: 'admin_settings' }]
-] } });
-  if (ctx.session && ctx.session.waitingFor === 'withdraw_number') {
-    ctx.session.withdrawNumber = t;
-    ctx.session.waitingFor = 'withdraw_amount';
-    return ctx.reply('✅ নাম্বার সেভ হইছে: ' + t + '\n\nএখন কত টাকা উইথড্র করবা? লিখো');
+const CATS = [
+  '📢 চ্যানেল জয়েন',
+  '👍 ফেসবুক ফলো',
+  '❤️ ফেসবুক লাইক',
+  '💬 ফেসবুক কমেন্ট',
+  '👍 ইউটিউব লাইক',
+  '💬 ইউটিউব কমেন্ট',
+  '➕ টিকটক ফলো',
+  '❤️ টিকটক লাইক'
+];
+
+function codeOf(cat) { return 'c' + (CATS.indexOf(cat) + 1); }
+function catOf(code) { return CATS[parseInt(code.replace('c', '')) - 1] || code; }
+function load(f, d) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return d; } }
+function save(f, d) { fs.writeFileSync(f, JSON.stringify(d, null, 2)); }
+
+let users = load('users.json', {});
+let tasks = load('tasks.json', []);
+let ads = load('ads.json', []);
+let withdraws = load('withdraws.json', []);
+let proofs = load('proofs.json', []);
+
+// ===== REFER BONUS SETTINGS =====
+let settings = load('settings.json', { referBonus: 5 });
+if (typeof settings.referBonus !== 'number' || isNaN(settings.referBonus)) {
+  settings.referBonus = 5;
+}
+function saveSettings() {
+  save('settings.json', settings);
+}
+
+async function getBotUsername(ctx) {
+  try {
+    if (ctx.botInfo && ctx.botInfo.username) return ctx.botInfo.username;
+    const me = await ctx.telegram.getMe();
+    if (me && me.username) return me.username;
+  } catch (e) {}
+  return 'YourNewBotUsername';
+}
+
+function mainKb() {
+  return {
+    reply_markup: {
+      keyboard: [
+        [{ text: '📋 মাইক্রো টাস্ক' }],
+        [{ text: '👥 রেফার' }, { text: '🛠 সাপোর্ট' }],
+        [{ text: '💰 ব্যালেন্স' }, { text: '💸 উইথড্র' }],
+        [{ text: '👤 প্রোফাইল' }],
+        [{ text: '🎬 অ্যাড দেখুন' }]
+      ],
+      resize_keyboard: true
+    }
+  };
+}
+
+// ===== START & REFERRAL BONUS LOGIC =====
+bot.start(async (ctx) => {
+  if (!ctx.session) ctx.session = {};
+  const id = String(ctx.from.id);
+  const isNewUser = !users[id];
+
+  // রেফার প্যারামিটার বের করা (/start <referrerId>)
+  let refId = null;
+  if (ctx.startPayload) {
+    refId = String(ctx.startPayload).trim();
+  } else if (ctx.message && ctx.message.text) {
+    const parts = ctx.message.text.trim().split(/\s+/);
+    if (parts.length > 1) refId = String(parts[1]).trim();
   }
-  if (ctx.session && ctx.session.waitingFor === 'withdraw_amount') {
-    let amount = parseInt(t);
-    let bal = (users[ctx.from.id] && users[ctx.from.id].balance) || 0;
-    if (!amount || amount < 100) return ctx.reply('❌ মিনিমাম 100 টাকা!');
-    if (amount > bal) return ctx.reply('❌ ব্যালেন্সে এত টাকা নাই! ব্যালেন্স: ' + bal);
-    ctx.session.waitingFor = null;
-    let method = ctx.session.withdrawMethod || 'বিকাশ';
-    let num = ctx.session.withdrawNumber;
-    try {
-      await ctx.telegram.sendMessage(ADMIN_ID, `🔔 নতুন উইথড্র!\n👤 ${ctx.from.first_name} (${ctx.from.id})\n💳 ${method}\n📱 ${num}\n💰 ${amount}`, { reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'approve_' + ctx.from.id + '_' + amount }, { text: '❌ Reject', callback_data: 'reject_' + ctx.from.id + '_' + amount }]] } });
-    } catch(e) {}
-    return ctx.reply('✅ রিকোয়েস্ট পাঠানো হইছে!\nমেথড: ' + method + '\nনাম্বার: ' + num + '\nটাকা: ' + amount);
+
+  if (isNewUser) {
+    users[id] = {
+      balance: 0,
+      totalEarned: 0,
+      referCount: 0,
+      name: ctx.from.first_name || 'User',
+      referredBy: null
+    };
+
+    // নতুন ইউজার হলে এবং বৈধ রেফারার থাকলে বোনাস দেওয়া
+    if (refId && refId !== id && users[refId]) {
+      const bonus = Number(settings.referBonus) || 0;
+      users[id].referredBy = refId;
+      users[refId].balance = Number(users[refId].balance || 0) + bonus;
+      users[refId].totalEarned = Number(users[refId].totalEarned || 0) + bonus;
+      users[refId].referCount = Number(users[refId].referCount || 0) + 1;
+
+      try {
+        await ctx.telegram.sendMessage(
+          refId,
+          '🎉 নতুন রেফার সফল হয়েছে!\n\n👤 নতুন ইউজার: ' + (ctx.from.first_name || 'User') +
+          '\n🎁 রেফার বোনাস: ' + bonus + ' টাকা' +
+          '\n💰 বর্তমান ব্যালেন্স: ' + users[refId].balance + ' টাকা'
+        );
+      } catch (e) {
+        console.log('Refer notify error:', e.message);
+      }
+    }
+
+    save('users.json', users);
+  } else {
+    if (!users[id].name && ctx.from.first_name) {
+      users[id].name = ctx.from.first_name;
+      save('users.json', users);
+    }
   }
-  if (t.includes('থড্র')) {
-    let bal = (users[ctx.from.id] && users[ctx.from.id].balance) || 0;
-    return ctx.reply('💸 উইথড্র\nব্যালেন্স: ' + bal + ' টাকা\nমিনিমাম: 100 টাকা\n\nকোন মেথডে নিবা?', { reply_markup: { inline_keyboard: [[{ text: '💗 বিকাশ', callback_data: 'withdraw_bkash' }, { text: '🧡 নগদ', callback_data: 'withdraw_nagad' }]] } });
-  }
-  if (t.includes('অ্যাড')) {
-    return ctx.reply('🎬 অ্যাড দেখুন\nঅ্যাড দেখে ইনকাম করো!');
-  }
-  return next();
+
+  return ctx.reply(
+    '👋 স্বাগতম Income House BD তে!\n💰 ব্যালেন্স: ' + (users[id].balance || 0) + ' Tk\n\n👇 নিচ থেকে বাছো:',
+    mainKb()
+  );
 });
-bot.action('withdraw_bkash', (ctx) => { ctx.session.withdrawMethod = 'বিকাশ'; ctx.session.waitingFor = 'withdraw_number'; ctx.answerCbQuery(); return ctx.reply('💗 বিকাশ সিলেক্ট করছো\nতোমার বিকাশ নাম্বারটা পাঠাও'); });
-bot.action('withdraw_nagad', (ctx) => { ctx.session.withdrawMethod = 'নগদ'; ctx.session.waitingFor = 'withdraw_number'; ctx.answerCbQuery(); return ctx.reply('🧡 নগদ সিলেক্ট করছো\nতোমার নগদ নাম্বারটা পাঠাও'); });
-bot.action(/approve_(\d+)_(\d+)/, async (ctx) => { if (ctx.from.id !== ADMIN_ID) return ctx.answerCbQuery('তুমি অ্যাডমিন না!'); let uid = ctx.match[1]; let amt = parseInt(ctx.match[2]); if (users[uid]) { users[uid].balance -= amt; users[uid].totalWithdraw = (users[uid].totalWithdraw || 0) + amt; save('users.json', users); } await ctx.answerCbQuery('Approved!'); await ctx.editMessageText('✅ Approved: ' + amt + ' টাকা'); try { await ctx.telegram.sendMessage(uid, '✅ তোমার ' + amt + ' টাকা উইথড্র অ্যাপ্রুভ হইছে!'); } catch(e) {} });
-bot.action(/reject_(\d+)_(\d+)/, async (ctx) => { if (ctx.from.id !== ADMIN_ID) return ctx.answerCbQuery('তুমি অ্যাডমিন না!'); let uid = ctx.match[1]; let amt = ctx.match[2]; await ctx.answerCbQuery('Rejected!'); await ctx.editMessageText('❌ Rejected: ' + amt + ' টাকা'); try { await ctx.telegram.sendMessage(uid, '❌ তোমার ' + amt + ' টাকা উইথড্র রিজেক্ট হইছে!'); } catch(e) {} });
-let proofs=load('proofs.json',[]);
-function mainKb(){ return {reply_markup:{keyboard:[[{text:'📋 মাইক্রো টাস্ক'}],[{text:'👥 রেফার'},{text:'🛠️ সাপোর্ট'}],[{text:'💰 ব্যালেন্স'},{text:'💸 উইথড্র'}],[{text:'👤 প্রোফাইল'}],[{text:'🎬 অ্যাড দেখুন'}]],resize_keyboard:true}}; }
-bot.start((ctx)=>{ if(!ctx.session) ctx.session={}; let id=ctx.from.id; if(!users[id]){ users[id]={balance:0,name:ctx.from.first_name}; save('users.json',users); } ctx.reply('👋 স্বাগতম Income House BD তে!\n💰 ব্যালেন্স: '+users[id].balance+' Tk\n\n👇 নিচ থেকে বাছো:', mainKb()); });
-bot.hears('📋 মাইক্রো টাস্ক', (ctx)=>{ let btns=CATS.map((c,i)=>[{text:c, callback_data:'u'+(i+1)}]); ctx.reply('✨ প্রিমিয়াম টাস্ক ✨\n👇 ক্যাটাগরি বাছো:', {reply_markup:{inline_keyboard:btns}}); });
-bot.hears('💰 ব্যালেন্স', (ctx)=>{ let u=users[ctx.from.id]||{balance:0}; ctx.reply('💰 ব্যালেন্স: '+u.balance+' টাকা'); });
-bot.hears('👥 রেফার', (ctx)=>{ ctx.reply('👥 রেফার লিংক:\nhttps://t.me/Incomehousebd_new_bot?start='+ctx.from.id+'\n\n🎁 প্রতি রেফারে '+settings.referBonus+' টাকা'); });
-bot.on('text', (ctx)=>{ if(ctx.message.text && ctx.message.text.includes('সাপোর্ট')){ ctx.reply('🛠️ সাপোর্ট\n\nকোনো সমস্যা হইলে সরাসরি মেসেজ করো:\n👉 @EarnKingBD0\n\nhttps://t.me/EarnKingBD0'); } });
-bot.hears('💸 উইথড্র', (ctx)=>{ let u=users[ctx.from.id]||{balance:0}; if(u.balance<30) return ctx.reply('❌ ব্যালেন্স: '+u.balance+' টাকা\nসর্বনিম্ন: ৩০ টাকা\n৩০ টাকায় পাবা ২৬ টাকা (১৫% চার্জ)'); ctx.reply('💸 উইথড্র\n💰 ব্যালেন্স: '+u.balance+' টাকা\n👇 মেথড বাছো:', {reply_markup:{inline_keyboard:[[{text:'📲 নগদ',callback_data:'wd_nagad'},{text:'💗 বিকাশ',callback_data:'wd_bkash'}]]}}); });
-bot.hears('🎬 অ্যাড দেখুন', (ctx)=>{ if(!ads.length) return ctx.reply('এখন কোনো অ্যাড নাই।'); let ad=ads[0]; if(!ctx.session) ctx.session={}; ctx.session.waitingAd=ad.id; ctx.reply('🎬 '+ad.title+'\n💰 পাবা: '+ad.reward+' টাকা\n\nলিংকে গিয়ে দেখো, স্ক্রিনশট পাঠাও', {reply_markup:{inline_keyboard:[[{text:'🔗 অ্যাড দেখো',url:ad.link}]]}}); });
-bot.command('admin', (ctx)=>{ if(ctx.from.id!==ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!'); let btns=CATS.map((c,i)=>[{text:c,callback_data:'a'+(i+1)}]); btns.push([{text:'💸 উইথড্র লিস্ট',callback_data:'awd'}]); btns.push([{text:'🎁 Refer Bonus',callback_data:'arefer'}]); btns.push([{text:'🎬 অ্যাড লিস্ট',callback_data:'aad'}]); btns.push([{text:'📊 রিপোর্ট',callback_data:'arep'}]); ctx.reply('🛠 অ্যাডমিন প্যানেল\n👇 ক্যাটাগরি বাছো:', {reply_markup:{inline_keyboard:btns}}); });
-bot.command('addad', (ctx)=>{ let parts=ctx.message.text.replace('/addad','').trim().split('|'); if(parts.length<3) return ctx.reply('এইভাবে: /addad নাম | টাকা | লিংক'); let nid=ads.length?Math.max(...ads.map(x=>x.id))+1:1; ads.push({id:nid,title:parts[0].trim(),reward:parseInt(parts[1]),link:parts[2].trim()}); save('ads.json',ads); ctx.reply('✅ অ্যাড যোগ হইছে'); });
+
+bot.hears('📋 মাইক্রো টাস্ক', (ctx) => {
+  let btns = CATS.map((c, i) => [{ text: c, callback_data: 'u' + (i + 1) }]);
+  return ctx.reply('✨ প্রিমিয়াম টাস্ক ✨\n👇 ক্যাটাগরি বাছো:', { reply_markup: { inline_keyboard: btns } });
+});
+
+bot.hears('💰 ব্যালেন্স', (ctx) => {
+  let u = users[ctx.from.id] || { balance: 0 };
+  return ctx.reply('💰 ব্যালেন্স: ' + (u.balance || 0) + ' টাকা');
+});
+
+bot.hears('👥 রেফার', async (ctx) => {
+  const botUsername = await getBotUsername(ctx);
+  const bonus = Number(settings.referBonus) || 0;
+  const link = 'https://t.me/' + botUsername + '?start=' + ctx.from.id;
+  return ctx.reply(
+    '👥 রেফার লিংক:\n' + link + '\n\n🎁 প্রতি রেফারে ' + bonus + ' টাকা'
+  );
+});
+
+bot.hears('🛠 সাপোর্ট', (ctx) => {
+  return ctx.reply('🛠 সাপোর্ট\nসমস্যাটা লিখে পাঠাও');
+});
+
+bot.hears('💸 উইথড্র', (ctx) => {
+  let u = users[ctx.from.id] || { balance: 0 };
+  if ((u.balance || 0) < 30) {
+    return ctx.reply('❌ ব্যালেন্স: ' + (u.balance || 0) + ' টাকা\nসর্বনিম্ন: ৩০ টাকা\n৩০ টাকায় পাবা ২৬ টাকা (১৫% চার্জ)');
+  }
+  return ctx.reply('💸 উইথড্র\n💰 ব্যালেন্স: ' + (u.balance || 0) + ' টাকা\n👇 মেথড বাছো:', {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '📲 নগদ', callback_data: 'wd_nagad' }, { text: '💗 বিকাশ', callback_data: 'wd_bkash' }]
+      ]
+    }
+  });
+});
+
+bot.hears('🎬 অ্যাড দেখুন', (ctx) => {
+  if (!ads.length) return ctx.reply('এখন কোনো অ্যাড নাই।');
+  let ad = ads[0];
+  if (!ctx.session) ctx.session = {};
+  ctx.session.waitingAd = ad.id;
+  return ctx.reply('🎬 ' + ad.title + '\n💰 পাবা: ' + ad.reward + ' টাকা\n\nলিংকে গিয়ে দেখো, স্ক্রিনশট পাঠাও', {
+    reply_markup: { inline_keyboard: [[{ text: '🔗 অ্যাড দেখো', url: ad.link }]] }
+  });
+});
+
+bot.command('admin', (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');
+  let btns = CATS.map((c, i) => [{ text: c, callback_data: 'a' + (i + 1) }]);
+  btns.push([{ text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }]);
+  btns.push([{ text: '🎁 Refer Bonus', callback_data: 'arefer' }]);
+  btns.push([{ text: '🎬 অ্যাড লিস্ট', callback_data: 'aad' }]);
+  btns.push([{ text: '📊 রিপোর্ট', callback_data: 'arep' }]);
+  return ctx.reply('🛠 অ্যাডমিন প্যানেল\n👇 ক্যাটাগরি বাছো:', { reply_markup: { inline_keyboard: btns } });
+});
+
+bot.command('addad', (ctx) => {
+  let parts = ctx.message.text.replace('/addad', '').trim().split('|');
+  if (parts.length < 3) return ctx.reply('এইভাবে: /addad নাম | টাকা | লিংক');
+  let nid = ads.length ? Math.max(...ads.map(x => x.id)) + 1 : 1;
+  ads.push({ id: nid, title: parts[0].trim(), reward: parseInt(parts[1]), link: parts[2].trim() });
+  save('ads.json', ads);
+  return ctx.reply('✅ অ্যাড যোগ হইছে');
+});
+
 // ===== USER: ক্যাটাগরি বাটন u1-u8 =====
-bot.action(/^u([1-8])$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let cat=catOf('c'+ctx.match[1]); let list=tasks.filter(x=>x.cat===cat); if(!list.length) return ctx.reply('এই ক্যাটাগরিতে এখনো টাস্ক নাই। অ্যাডমিনকে বলো।'); let btns=list.map(x=>[{text:x.name+' - '+x.price+' টাকা',callback_data:'t'+x.id}]); return ctx.reply('📂 '+cat+'\n👇 টাস্ক বাছো:', {reply_markup:{inline_keyboard:btns}}); });
+bot.action(/^u([1-8])$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let cat = catOf('c' + ctx.match[1]);
+  let list = tasks.filter(x => x.cat === cat);
+  if (!list.length) return ctx.reply('এই ক্যাটাগরিতে এখনো টাস্ক নাই। অ্যাডমিনকে বলো।');
+  let btns = list.map(x => [{ text: x.name + ' - ' + x.price + ' টাকা', callback_data: 't' + x.id }]);
+  return ctx.reply('📂 ' + cat + '\n👇 টাস্ক বাছো:', { reply_markup: { inline_keyboard: btns } });
+});
+
 // ===== USER: টাস্ক বাটন =====
-bot.action(/^t([0-9]+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let task=tasks.find(x=>x.id==ctx.match[1]); if(!task) return; if(!ctx.session) ctx.session={}; ctx.session.waitingProof=task.id; return ctx.reply('✨ '+task.cat+' ✨\n\n📌 '+task.name+'\n💰 প্রাইজ: '+task.price+' টাকা\n\n1️⃣ লিংকে গিয়ে কাজ করো\n2️⃣ স্ক্রিনশট নাও\n3️⃣ প্রুফ জমা দাও', {reply_markup:{inline_keyboard:[[{text:'🔗 কাজের লিংক',url:task.link}],[{text:'📸 প্রুফ জমা দাও',callback_data:'p'+task.id}]]}}); });
-bot.action(/^p([0-9]+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} if(!ctx.session) ctx.session={}; ctx.session.waitingProof=parseInt(ctx.match[1]); return ctx.reply('📸 এখন স্ক্রিনশটটা পাঠাও'); });
+bot.action(/^t([0-9]+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let task = tasks.find(x => x.id == ctx.match[1]);
+  if (!task) return;
+  if (!ctx.session) ctx.session = {};
+  ctx.session.waitingProof = task.id;
+  return ctx.reply('✨ ' + task.cat + ' ✨\n\n📌 ' + task.name + '\n💰 প্রাইজ: ' + task.price + ' টাকা\n\n1️⃣ লিংকে গিয়ে কাজ করো\n2️⃣ স্ক্রিনশট নাও\n3️⃣ প্রুফ জমা দাও', {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '🔗 কাজের লিংক', url: task.link }],
+        [{ text: '📸 প্রুফ জমা দাও', callback_data: 'p' + task.id }]
+      ]
+    }
+  });
+});
+
+bot.action(/^p([0-9]+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.waitingProof = parseInt(ctx.match[1]);
+  return ctx.reply('📸 এখন স্ক্রিনশটটা পাঠাও');
+});
+
 // ===== ADMIN: ক্যাটাগরি বাটন a1-a8 =====
-bot.action(/^a([1-8])$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let cat=catOf('c'+ctx.match[1]); let list=tasks.filter(x=>x.cat===cat); let msg='📂 '+cat+'\n\n'; if(!list.length) msg+='এখনো টাস্ক নাই।\n'; list.forEach(x=>{ msg+='📌 '+x.name+'\n💰 '+x.price+' টাকা\n🔗 '+x.link+'\n\n'; }); let code='c'+ctx.match[1]; return ctx.reply(msg, {reply_markup:{inline_keyboard:[[{text:'➕ নতুন যোগ করো',callback_data:'add_'+code}],[{text:'✏️ লিংক চেঞ্জ করো',callback_data:'lnk_'+code}],[{text:'💰 টাকা চেঞ্জ করো',callback_data:'prc_'+code}],[{text:'📸 প্রুফ দেখুন',callback_data:'proof_'+code}],[{text:'🔙 ব্যাক',callback_data:'aback'}]]}}); });
+bot.action(/^a([1-8])$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let cat = catOf('c' + ctx.match[1]);
+  let list = tasks.filter(x => x.cat === cat);
+  let msg = '📂 ' + cat + '\n\n';
+  if (!list.length) msg += 'এখনো টাস্ক নাই।\n';
+  list.forEach(x => {
+    msg += '📌 ' + x.name + '\n💰 ' + x.price + ' টাকা\n🔗 ' + x.link + '\n\n';
+  });
+  let code = 'c' + ctx.match[1];
+  return ctx.reply(msg, {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '➕ নতুন যোগ করো', callback_data: 'add_' + code }],
+        [{ text: '✏️ লিংক চেঞ্জ করো', callback_data: 'lnk_' + code }],
+        [{ text: '💰 টাকা চেঞ্জ করো', callback_data: 'prc_' + code }],
+        [{ text: '📸 প্রুফ দেখুন', callback_data: 'proof_' + code }],
+        [{ text: '🔙 ব্যাক', callback_data: 'aback' }]
+      ]
+    }
+  });
+});
 
+bot.action(/^proof_(c[1-8])$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let cat = catOf(ctx.match[1]);
+  let list = proofs.filter(x => x.cat === cat && x.status === 'pending');
+  if (!list.length) return ctx.reply('📸 ' + cat + '\n\nএখনো কোনো পেন্ডিং প্রুফ নাই।');
+  await ctx.reply('📸 ' + cat + ' - প্রুফ লিস্ট\n\nমোট পেন্ডিং: ' + list.length + 'টা\n👇 নিচে একটা একটা করে আসতেছে, ছবির নিচেই Approve/Reject আছে');
+  for (let pr of list.slice(0, 5)) {
+    await ctx.telegram.sendPhoto(ctx.from.id, pr.photo, {
+      caption: '📸 প্রুফ\n\n👤 ' + pr.name + '\n📂 ' + pr.cat + '\n📌 ' + pr.taskName + '\n💰 ' + pr.price + ' টাকা\n🕒 ' + pr.time + '\n🆔 প্রুফ ID: ' + pr.id,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '✅ Approve', callback_data: 'pok_' + pr.id }, { text: '❌ Reject', callback_data: 'prj_' + pr.id }]
+        ]
+      }
+    });
+  }
+});
 
-bot.action(/^proof_(c[1-8])$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let cat=catOf(ctx.match[1]); let list=proofs.filter(x=>x.cat===cat && x.status==='pending'); if(!list.length) return ctx.reply('📸 '+cat+'\n\nএখনো কোনো পেন্ডিং প্রুফ নাই।'); await ctx.reply('📸 '+cat+' - প্রুফ লিস্ট\n\nমোট পেন্ডিং: '+list.length+'টা\n👇 নিচে একটা একটা করে ছবি আসতেছে, ছবির নিচেই Approve/Reject আছে'); for(let pr of list.slice(0,5)){ await ctx.telegram.sendPhoto(ctx.from.id, pr.photo, {caption:'📸 প্রুফ\n\n👤 '+pr.name+'\n📂 '+pr.cat+'\n📌 '+pr.taskName+'\n💰 '+pr.price+' টাকা\n🕒 '+pr.time+'\n🆔 প্রুফ ID: '+pr.id, reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:'pok_'+pr.id},{text:'❌ Reject',callback_data:'prj_'+pr.id}]]}}); } });
-bot.action('aback', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let btns=CATS.map((c,i)=>[{text:c,callback_data:'a'+(i+1)}]); btns.push([{text:'💸 উইথড্র লিস্ট',callback_data:'awd'}]); btns.push([{text:'🎁 Refer Bonus',callback_data:'arefer'}]); return ctx.reply('🛠 অ্যাডমিন প্যানেল', {reply_markup:{inline_keyboard:btns}}); });
-bot.action(/^add_(c[1-8])$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} if(!ctx.session) ctx.session={}; ctx.session.admin_add=catOf(ctx.match[1]); return ctx.reply('➕ '+ctx.session.admin_add+' এ নতুন যোগ করো\n\nএইভাবে পাঠাও:\nনাম | টাকা | লিংক\nযেমন:\nচ্যানেল জয়েন ১ | 1 | https://t.me/BDFIRESQUAD1'); });
-bot.action(/^lnk_(c[1-8])$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} if(!ctx.session) ctx.session={}; ctx.session.admin_link=catOf(ctx.match[1]); return ctx.reply('✏️ লিংক চেঞ্জ করো\nএইভাবে পাঠাও:\nনাম | নতুন লিংক'); });
-bot.action(/^prc_(c[1-8])$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} if(!ctx.session) ctx.session={}; ctx.session.admin_price=catOf(ctx.match[1]); return ctx.reply('💰 টাকা চেঞ্জ করো\nএইভাবে পাঠাও:\nনাম | নতুন টাকা'); });
-bot.action('awd', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let list=withdraws.filter(x=>(x._status||x.status)==='pending'); if(!list.length) return ctx.reply('💸 উইথড্র লিস্ট\n\nএখনো কোনো পেন্ডিং উইথড্র নাই।'); await ctx.reply('💸 উইথড্র লিস্ট\n\nমোট পেন্ডিং: '+list.length+'টা\n👇 নিচে একটা একটা করে আসতেছে'); for(let w of list.slice(0,10)){ let nm=w._name||w.name||w._username||'Unknown'; let num=w._number||w.number||w._num||'নাই'; let amt=w._amount||w.amount||0; let net=w._get||w.net||w._payout||Math.floor(amt*0.85); let method=w._method||w.method||'বিকাশ'; let wid=w._id||w.id; let uid=w._userId||w.userId||w._user||w._chatId; await ctx.telegram.sendMessage(ctx.from.id, '💸 উইথড্র রিকোয়েস্ট\n\n👤 নাম: '+nm+'\n📱 মেথড: '+method+'\n📞 নাম্বার: `'+num+'`\n💰 উইথড্র করছে: '+amt+' Tk\n💸 পাবো: '+net+' Tk\n🆔 ID: '+wid+'\n\n👆 নাম্বারের উপর চাপ দিলেই কপি হবে', {parse_mode:'Markdown', reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:'wap_'+wid},{text:'❌ Reject',callback_data:'wrj_'+wid}]]}}); } });
-bot.action('aad', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let msg='🎬 অ্যাড লিস্ট:\n'; ads.forEach(a=>{ msg+='\n'+a.title+' - '+a.reward+' Tk - '+a.link; }); return ctx.reply(msg+'\n\nনতুন অ্যাড: /addad নাম | টাকা | লিংক'); });
-bot.action('arep', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let total=Object.values(users).reduce((a,b)=>a+(b.balance||0),0); return ctx.reply('📊 রিপোর্ট\n👥 ইউজার: '+Object.keys(users).length+' জন\n💰 মোট ব্যালেন্স: '+total+' টাকা\n📋 টাস্ক: '+tasks.length+'টা\n💸 উইথড্র: '+withdraws.length+'টা'); });
+bot.action('aback', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let btns = CATS.map((c, i) => [{ text: c, callback_data: 'a' + (i + 1) }]);
+  btns.push([{ text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }]);
+  btns.push([{ text: '🎁 Refer Bonus', callback_data: 'arefer' }]);
+  return ctx.reply('🛠 অ্যাডমিন প্যানেল', { reply_markup: { inline_keyboard: btns } });
+});
+
+bot.action(/^add_(c[1-8])$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.admin_add = catOf(ctx.match[1]);
+  return ctx.reply('➕ ' + ctx.session.admin_add + ' এ নতুন যোগ করো\n\nএইভাবে পাঠাও:\nনাম | টাকা | লিংক\nযেমন:\nচ্যানেল জয়েন ১ | 1 | https://t.me/BDFIRESQUAD1');
+});
+
+bot.action(/^lnk_(c[1-8])$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.admin_link = catOf(ctx.match[1]);
+  return ctx.reply('✏️ লিংক চেঞ্জ করো\nএইভাবে পাঠাও:\nনাম | নতুন লিংক');
+});
+
+bot.action(/^prc_(c[1-8])$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.admin_price = catOf(ctx.match[1]);
+  return ctx.reply('💰 টাকা চেঞ্জ করো\nএইভাবে পাঠাও:\nনাম | নতুন টাকা');
+});
+
+bot.action('awd', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let list = withdraws.filter(x => (x._status || x.status) === 'pending');
+  if (!list.length) return ctx.reply('💸 উইথড্র লিস্ট\n\nএখনো কোনো পেন্ডিং উইথড্র নাই।');
+  await ctx.reply('💸 উইথড্র লিস্ট\n\nমোট পেন্ডিং: ' + list.length + 'টা\n👇 নিচে একটা একটা করে আসতেছে');
+  for (let w of list.slice(0, 10)) {
+    let nm = w._name || w.name || w._username || 'Unknown';
+    let num = w._number || w.number || w._num || 'নাই';
+    let amt = w._amount || w.amount || 0;
+    let net = w._get || w.net || w._payout || Math.floor(amt * 0.85);
+    let method = w._method || w.method || 'বিকাশ';
+    let wid = w._id || w.id;
+    await ctx.telegram.sendMessage(
+      ctx.from.id,
+      '💸 উইথড্র রিকোয়েস্ট\n\n👤 নাম: ' + nm + '\n📱 মেথড: ' + method + '\n📞 নাম্বার: `' + num + '`\n💰 উইথড্র করছে: ' + amt + ' Tk\n💸 পাবো: ' + net + ' Tk\n🆔 ID: ' + wid + '\n\n👆 নাম্বারের উপর চাপ দিলেই কপি হবে',
+      {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [[{ text: '✅ Approve', callback_data: 'wap_' + wid }, { text: '❌ Reject', callback_data: 'wrj_' + wid }]]
+        }
+      }
+    );
+  }
+});
+
+bot.action('aad', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let msg = '🎬 অ্যাড লিস্ট:\n';
+  ads.forEach(a => { msg += '\n' + a.title + ' - ' + a.reward + ' Tk - ' + a.link; });
+  return ctx.reply(msg + '\n\nনতুন অ্যাড: /addad নাম | টাকা | লিংক');
+});
+
+bot.action('arep', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let total = Object.values(users).reduce((a, b) => a + (b.balance || 0), 0);
+  return ctx.reply('📊 রিপোর্ট\n👥 ইউজার: ' + Object.keys(users).length + ' জন\n💰 মোট ব্যালেন্স: ' + total + ' টাকা\n📋 টাস্ক: ' + tasks.length + 'টা\n💸 উইথড্র: ' + withdraws.length + 'টা');
+});
+
 // ===== APPROVE / REJECT =====
-bot.action(/^ok_([0-9]+)_([0-9]+)_([0-9]+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let uid=ctx.match[1], r=parseInt(ctx.match[3]); if(!users[uid]) users[uid]={balance:0}; users[uid].balance+=r; save('users.json',users); let m=ctx.callbackQuery.data.match(/proof(\d+)/); if(m){ let pr=proofs.find(x=>x.id==m[1]); if(pr){ pr.status='approved'; save('proofs.json',proofs); } } await ctx.telegram.sendMessage(uid,'✅ Approve হইছে! '+r+' টাকা যোগ হইছে।'); return ctx.reply('✅ Approve Done'); });
-bot.action(/^no_([0-9]+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} await ctx.telegram.sendMessage(ctx.match[1],'❌ প্রুফ Reject হইছে। আবার সঠিক স্ক্রিনশট দাও।'); return ctx.reply('❌ Reject Done'); });
-bot.action(/^adok_([0-9]+)_([0-9]+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let uid=ctx.match[1], r=parseInt(ctx.match[2]); if(!users[uid]) users[uid]={balance:0}; users[uid].balance+=r; save('users.json',users); await ctx.telegram.sendMessage(uid,'✅ অ্যাড Approve হইছে! '+r+' টাকা যোগ হইছে।'); return ctx.reply('✅ অ্যাড Approve Done'); });
-bot.action(/^adrej_([0-9]+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} await ctx.telegram.sendMessage(ctx.match[1],'❌ অ্যাড Reject হইছে।'); return ctx.reply('❌ অ্যাড Reject Done'); });
+bot.action(/^ok_([0-9]+)_([0-9]+)_([0-9]+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let uid = ctx.match[1], r = parseInt(ctx.match[3]);
+  if (!users[uid]) users[uid] = { balance: 0 };
+  users[uid].balance = (users[uid].balance || 0) + r;
+  users[uid].totalEarned = (users[uid].totalEarned || 0) + r;
+  save('users.json', users);
+  let m = ctx.callbackQuery.data.match(/proof(\d+)/);
+  if (m) {
+    let pr = proofs.find(x => x.id == m[1]);
+    if (pr) { pr.status = 'approved'; save('proofs.json', proofs); }
+  }
+  await ctx.telegram.sendMessage(uid, '✅ Approve হইছে! ' + r + ' টাকা যোগ হইছে।');
+  return ctx.reply('✅ Approve Done');
+});
+
+bot.action(/^no_([0-9]+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  await ctx.telegram.sendMessage(ctx.match[1], '❌ প্রুফ Reject হইছে। আবার সঠিক স্ক্রিনশট দাও।');
+  return ctx.reply('❌ Reject Done');
+});
+
+bot.action(/^adok_([0-9]+)_([0-9]+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let uid = ctx.match[1], r = parseInt(ctx.match[2]);
+  if (!users[uid]) users[uid] = { balance: 0 };
+  users[uid].balance = (users[uid].balance || 0) + r;
+  users[uid].totalEarned = (users[uid].totalEarned || 0) + r;
+  save('users.json', users);
+  await ctx.telegram.sendMessage(uid, '✅ অ্যাড Approve হইছে! ' + r + ' টাকা যোগ হইছে।');
+  return ctx.reply('✅ অ্যাড Approve Done');
+});
+
+bot.action(/^adrej_([0-9]+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  await ctx.telegram.sendMessage(ctx.match[1], '❌ অ্যাড Reject হইছে।');
+  return ctx.reply('❌ অ্যাড Reject Done');
+});
+
 // ===== WITHDRAW =====
-bot.action(['wd_nagad','wd_bkash'], async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} if(!ctx.session) ctx.session={}; ctx.session.step='wd_num'; ctx.session.method=ctx.callbackQuery.data==='wd_nagad'?'নগদ':'বিকাশ'; return ctx.reply('✅ '+ctx.session.method+' সিলেক্ট করছো\n\n📋 সর্বনিম্ন: ৩০ টাকা\n📉 ১৫% চার্জ কাটা হবে\n৩০ টাকায় পাবা ২৬ টাকা\n\n📱 এখন তোমার '+ctx.session.method+' নাম্বারটা পাঠাও'); });
+bot.action(['wd_nagad', 'wd_bkash'], async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.step = 'wd_num';
+  ctx.session.method = ctx.callbackQuery.data === 'wd_nagad' ? 'নগদ' : 'বিকাশ';
+  return ctx.reply('✅ ' + ctx.session.method + ' সিলেক্ট করছো\n\n📋 সর্বনিম্ন: ৩০ টাকা\n📉 ১৫% চার্জ কাটা হবে\n৩০ টাকায় পাবা ২৬ টাকা\n\n📱 এখন তোমার ' + ctx.session.method + ' নাম্বারটা পাঠাও');
+});
+
 // ===== PHOTO =====
-bot.on('photo', async (ctx)=>{ if(!ctx.session) ctx.session={}; if(ctx.session.waitingProof){ let task=tasks.find(x=>x.id===ctx.session.waitingProof); let photo=ctx.message.photo[ctx.message.photo.length-1].file_id; await ctx.telegram.sendPhoto(ADMIN_ID, photo, {caption:'📥 নতুন প্রুফ!\n👤 '+ctx.from.first_name+' ('+ctx.from.id+')\n📂 '+task.cat+'\n📌 '+task.name+'\n💰 '+task.price+' টাকা', reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:'ok_'+ctx.from.id+'_'+task.id+'_'+task.price},{text:'❌ Reject',callback_data:'no_'+ctx.from.id}]]}}); let pid=Date.now(); proofs.push({id:pid,userId:ctx.from.id,name:ctx.from.first_name,cat:task.cat,taskId:task.id,taskName:task.name,price:task.price,photo:photo,status:'pending',time:new Date().toLocaleString('en-GB',{timeZone:'Asia/Dhaka'})}); save('proofs.json',proofs); await ctx.reply('✅ প্রুফ জমা হইছে!'); ctx.session.waitingProof=null; return; } if(ctx.session.waitingAd){ let ad=ads.find(x=>x.id===ctx.session.waitingAd); let photo=ctx.message.photo[ctx.message.photo.length-1].file_id; await ctx.telegram.sendPhoto(ADMIN_ID, photo, {caption:'🎬 অ্যাড প্রুফ!\n👤 '+ctx.from.first_name+'\n📌 '+ad.title+'\n💰 '+ad.reward+' টাকা', reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:'adok_'+ctx.from.id+'_'+ad.reward},{text:'❌ Reject',callback_data:'adrej_'+ctx.from.id}]]}}); await ctx.reply('✅ অ্যাড প্রুফ জমা হইছে!'); ctx.session.waitingAd=null; } });
+bot.on('photo', async (ctx) => {
+  if (!ctx.session) ctx.session = {};
+  if (ctx.session.waitingProof) {
+    let task = tasks.find(x => x.id === ctx.session.waitingProof);
+    let photo = ctx.message.photo[ctx.message.photo.length - 1].file_id;
+    await ctx.telegram.sendPhoto(ADMIN_ID, photo, {
+      caption: '📥 নতুন প্রুফ!\n👤 ' + ctx.from.first_name + ' (' + ctx.from.id + ')\n📂 ' + task.cat + '\n📌 ' + task.name + '\n💰 ' + task.price + ' টাকা',
+      reply_markup: {
+        inline_keyboard: [[{ text: '✅ Approve', callback_data: 'ok_' + ctx.from.id + '_' + task.id + '_' + task.price }, { text: '❌ Reject', callback_data: 'no_' + ctx.from.id }]]
+      }
+    });
+    let pid = Date.now();
+    proofs.push({
+      id: pid,
+      userId: ctx.from.id,
+      name: ctx.from.first_name,
+      cat: task.cat,
+      taskId: task.id,
+      taskName: task.name,
+      price: task.price,
+      photo: photo,
+      status: 'pending',
+      time: new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })
+    });
+    save('proofs.json', proofs);
+    await ctx.reply('✅ প্রুফ জমা হইছে!');
+    ctx.session.waitingProof = null;
+    return;
+  }
+  if (ctx.session.waitingAd) {
+    let ad = ads.find(x => x.id === ctx.session.waitingAd);
+    let photo = ctx.message.photo[ctx.message.photo.length - 1].file_id;
+    await ctx.telegram.sendPhoto(ADMIN_ID, photo, {
+      caption: '🎬 অ্যাড প্রুফ!\n👤 ' + ctx.from.first_name + '\n📌 ' + ad.title + '\n💰 ' + ad.reward + ' টাকা',
+      reply_markup: {
+        inline_keyboard: [[{ text: '✅ Approve', callback_data: 'adok_' + ctx.from.id + '_' + ad.reward }, { text: '❌ Reject', callback_data: 'adrej_' + ctx.from.id }]]
+      }
+    });
+    await ctx.reply('✅ অ্যাড প্রুফ জমা হইছে!');
+    ctx.session.waitingAd = null;
+  }
+});
+
 // ===== TEXT =====
-bot.on('text', async (ctx)=>{ if(!ctx.session) ctx.session={}; let txt=ctx.message.text.trim(); if(txt.startsWith('/')) return; if(ctx.session.admin_add){ let cat=ctx.session.admin_add; let parts=txt.split('|'); if(parts.length<3) return ctx.reply('❌ এইভাবে: নাম | টাকা | লিংক'); let nid=tasks.length?Math.max(...tasks.map(x=>x.id))+1:1; tasks.push({id:nid,cat,name:parts[0].trim(),price:parseInt(parts[1]),link:parts[2].trim()}); save('tasks.json',tasks); ctx.session.admin_add=null; return ctx.reply('✅ যোগ হইছে!\n📌 '+parts[0].trim()+'\n💰 '+parts[1].trim()+' টাকা\n🔗 '+parts[2].trim()); } if(ctx.session.admin_link){ let parts=txt.split('|'); let task=tasks.find(x=>x.name===parts[0].trim()); if(!task) return ctx.reply('❌ এই নামে টাস্ক পাই নাই!'); task.link=parts[1].trim(); save('tasks.json',tasks); ctx.session.admin_link=null; return ctx.reply('✅ লিংক চেঞ্জ হইছে!\n📌 '+task.name+'\n🔗 '+task.link); } if(ctx.session.admin_price){ let parts=txt.split('|'); let task=tasks.find(x=>x.name===parts[0].trim()); if(!task) return ctx.reply('❌ এই নামে টাস্ক পাই নাই!'); task.price=parseInt(parts[1]); save('tasks.json',tasks); ctx.session.admin_price=null; return ctx.reply('✅ টাকা চেঞ্জ হইছে!\n📌 '+task.name+'\n💰 '+task.price+' টাকা'); } if(ctx.session.step==='wd_num'){ ctx.session.wd_number=txt; ctx.session.step='wd_amount'; return ctx.reply('✅ নাম্বার নিছি: '+txt+'\n\n💰 এখন কত টাকা তুলবা লিখে পাঠাও (সর্বনিম্ন ৩০)'); } if(ctx.session.step==='wd_amount'){ let amt=parseInt(txt); let u=users[ctx.from.id]||{balance:0}; if(isNaN(amt)||amt<30) return ctx.reply('❌ সর্বনিম্ন ৩০ টাকা দাও!'); if(amt>u.balance) return ctx.reply('❌ ব্যালেন্স '+u.balance+' টাকা, '+amt+' নাই!'); ctx.session.wd_amount=amt; let charge=Math.floor(amt*0.15); let get=amt-charge; ctx.session.step='wd_confirm'; return ctx.reply('💸 কনফার্ম করো\n\n💳 '+ctx.session.method+'\n📱 '+ctx.session.wd_number+'\n💰 তুলবা: '+amt+' Tk\n📉 চার্জ: '+charge+' Tk\n✅ পাবা: '+get+' Tk', {reply_markup:{inline_keyboard:[[{text:'✅ সাবমিট করুন',callback_data:'wd_submit'}]]}}); } });
+bot.on('text', async (ctx) => {
+  if (!ctx.session) ctx.session = {};
+  let txt = ctx.message.text.trim();
+  if (txt.startsWith('/')) return;
+
+  // কাস্টম Refer Bonus সেট করা
+  if (ctx.session.waitingReferBonus) {
+    let val = parseInt(txt);
+    if (isNaN(val) || val < 0) return ctx.reply('❌ সঠিক সংখ্যা পাঠাও, যেমন: 10');
+    settings.referBonus = val;
+    saveSettings();
+    ctx.session.waitingReferBonus = false;
+    return ctx.reply('✅ নতুন Refer Bonus সেট হইছে: ' + settings.referBonus + ' টাকা');
+  }
+
+  if (ctx.session.admin_add) {
+    let cat = ctx.session.admin_add;
+    let parts = txt.split('|');
+    if (parts.length < 3) return ctx.reply('❌ এইভাবে: নাম | টাকা | লিংক');
+    let nid = tasks.length ? Math.max(...tasks.map(x => x.id)) + 1 : 1;
+    tasks.push({ id: nid, cat, name: parts[0].trim(), price: parseInt(parts[1]), link: parts[2].trim() });
+    save('tasks.json', tasks);
+    ctx.session.admin_add = null;
+    return ctx.reply('✅ যোগ হইছে!\n📌 ' + parts[0].trim() + '\n💰 ' + parts[1].trim() + ' টাকা\n🔗 ' + parts[2].trim());
+  }
+
+  if (ctx.session.admin_link) {
+    let parts = txt.split('|');
+    let task = tasks.find(x => x.name === parts[0].trim());
+    if (!task) return ctx.reply('❌ এই নামে টাস্ক পাই নাই!');
+    task.link = parts[1].trim();
+    save('tasks.json', tasks);
+    ctx.session.admin_link = null;
+    return ctx.reply('✅ লিংক চেঞ্জ হইছে!\n📌 ' + task.name + '\n🔗 ' + task.link);
+  }
+
+  if (ctx.session.admin_price) {
+    let parts = txt.split('|');
+    let task = tasks.find(x => x.name === parts[0].trim());
+    if (!task) return ctx.reply('❌ এই নামে টাস্ক পাই নাই!');
+    task.price = parseInt(parts[1]);
+    save('tasks.json', tasks);
+    ctx.session.admin_price = null;
+    return ctx.reply('✅ টাকা চেঞ্জ হইছে!\n📌 ' + task.name + '\n💰 ' + task.price + ' টাকা');
+  }
+
+  if (ctx.session.step === 'wd_num') {
+    ctx.session.wd_number = txt;
+    ctx.session.step = 'wd_amount';
+    return ctx.reply('✅ নাম্বার নিছি: ' + txt + '\n\n💰 এখন কত টাকা তুলবা লিখে পাঠাও (সর্বনিম্ন ৩০)');
+  }
+
+  if (ctx.session.step === 'wd_amount') {
+    let amt = parseInt(txt);
+    let u = users[ctx.from.id] || { balance: 0 };
+    if (isNaN(amt) || amt < 30) return ctx.reply('❌ সর্বনিম্ন ৩০ টাকা দাও!');
+    if (amt > (u.balance || 0)) return ctx.reply('❌ ব্যালেন্স ' + (u.balance || 0) + ' টাকা, ' + amt + ' নাই!');
+    ctx.session.wd_amount = amt;
+    let charge = Math.floor(amt * 0.15);
+    let get = amt - charge;
+    ctx.session.step = 'wd_confirm';
+    return ctx.reply('💸 কনফার্ম করো\n\n💳 ' + ctx.session.method + '\n📱 ' + ctx.session.wd_number + '\n💰 তুলবা: ' + amt + ' Tk\n📉 চার্জ: ' + charge + ' Tk\n✅ পাবা: ' + get + ' Tk', {
+      reply_markup: { inline_keyboard: [[{ text: '✅ সাবমিট করুন', callback_data: 'wd_submit' }]] }
+    });
+  }
+});
 
 // ===== PROOF APPROVE / REJECT - FINAL =====
-bot.action(/^pok_(\d+)$/, async (ctx)=>{
-  try{ await ctx.answerCbQuery('✅ Approve...'); }catch(e){}
+bot.action(/^pok_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery('✅ Approve...'); } catch (e) {}
   let pid = ctx.match[1];
-  let pr = proofs.find(x=>String(x.id)===String(pid));
-  if(!pr) return ctx.reply('❌ এই প্রুফটা পাই নাই! আগেই Done হইছে মনে হয়।');
-  if(pr.status!=='pending') return ctx.reply('❌ এই প্রুফটা আগেই '+pr.status+' হইছে!');
-  pr.status='approved'; save('proofs.json',proofs);
-  if(!users[pr.userId]) users[pr.userId]={balance:0,name:pr.name};
-  users[pr.userId].balance = (users[pr.userId].balance||0) + pr.price;
-  save('users.json',users);
-  try{ await ctx.telegram.sendMessage(pr.userId, '✅ Approve হইছে!\n\n📌 '+pr.taskName+'\n💰 '+pr.price+' টাকা তোমার ব্যালেন্সে যোগ হইছে।\n💰 এখন ব্যালেন্স: '+users[pr.userId].balance+' টাকা'); }catch(e){ console.log('send fail',e.message); }
-  try{ await ctx.deleteMessage(ctx.callbackQuery.message.message_id); }catch(e){}
-  return ctx.reply('✅ Approve Done!\n👤 '+pr.name+' পাইছে '+pr.price+' টাকা\n💰 এখন তার ব্যালেন্স: '+users[pr.userId].balance+' টাকা\n🗑️ প্রুফটা তোমার সামনে থেকে ডিলিট হইছে।');
-});
-bot.action(/^prj_(\d+)$/, async (ctx)=>{
-  try{ await ctx.answerCbQuery('❌ Reject...'); }catch(e){}
-  let pid = ctx.match[1];
-  let pr = proofs.find(x=>String(x.id)===String(pid));
-  if(!pr) return ctx.reply('❌ এই প্রুফটা পাই নাই! আগেই Done হইছে মনে হয়।');
-  if(pr.status!=='pending') return ctx.reply('❌ এই প্রুফটা আগেই '+pr.status+' হইছে!');
-  pr.status='rejected'; save('proofs.json',proofs);
-  try{ await ctx.telegram.sendMessage(pr.userId, '❌ Reject হইছে!\n\n📌 '+pr.taskName+'\n📸 তোমার প্রুফটা ঠিক হয় নাই। আবার সঠিক স্ক্রিনশট দিয়ে জমা দাও।'); }catch(e){ console.log('send fail',e.message); }
-  try{ await ctx.deleteMessage(ctx.callbackQuery.message.message_id); }catch(e){}
-  return ctx.reply('❌ Reject Done!\n👤 '+pr.name+' এর প্রুফ Reject হইছে।\n🗑️ প্রুফটা তোমার সামনে থেকে ডিলিট হইছে।');
+  let pr = proofs.find(x => String(x.id) === String(pid));
+  if (!pr) return ctx.reply('❌ এই প্রুফটা পাই নাই! আগেই Done হইছে মনে হয়।');
+  if (pr.status !== 'pending') return ctx.reply('❌ এই প্রুফটা আগেই ' + pr.status + ' হইছে!');
+  pr.status = 'approved';
+  save('proofs.json', proofs);
+  if (!users[pr.userId]) users[pr.userId] = { balance: 0, totalEarned: 0, name: pr.name };
+  users[pr.userId].balance = (users[pr.userId].balance || 0) + pr.price;
+  users[pr.userId].totalEarned = (users[pr.userId].totalEarned || 0) + pr.price;
+  save('users.json', users);
+  try {
+    await ctx.telegram.sendMessage(pr.userId, '✅ Approve হইছে!\n\n📌 ' + pr.taskName + '\n💰 ' + pr.price + ' টাকা তোমার ব্যালেন্সে যোগ হইছে।\n💰 এখন ব্যালেন্স: ' + users[pr.userId].balance + ' টাকা');
+  } catch (e) { console.log('send fail', e.message); }
+  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  return ctx.reply('✅ Approve Done!\n👤 ' + pr.name + ' পাইছে ' + pr.price + ' টাকা\n💰 এখন তার ব্যালেন্স: ' + users[pr.userId].balance + ' টাকা\n🗑️ প্রুফটা তোমার সামনে থেকে ডিলিট হইছে।');
 });
 
+bot.action(/^prj_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery('❌ Reject...'); } catch (e) {}
+  let pid = ctx.match[1];
+  let pr = proofs.find(x => String(x.id) === String(pid));
+  if (!pr) return ctx.reply('❌ এই প্রুফটা পাই নাই! আগেই Done হইছে মনে হয়।');
+  if (pr.status !== 'pending') return ctx.reply('❌ এই প্রুফটা আগেই ' + pr.status + ' হইছে!');
+  pr.status = 'rejected';
+  save('proofs.json', proofs);
+  try {
+    await ctx.telegram.sendMessage(pr.userId, '❌ Reject হইছে!\n\n📌 ' + pr.taskName + '\n📸 তোমার প্রুফটা ঠিক হয় নাই। আবার সঠিক স্ক্রিনশট দিয়ে জমা দাও।');
+  } catch (e) { console.log('send fail', e.message); }
+  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  return ctx.reply('❌ Reject Done!\n👤 ' + pr.name + ' এর প্রুফ Reject হইছে।\n🗑️ প্রুফটা তোমার সামনে থেকে ডিলিট হইছে।');
+});
 
 // ===== WITHDRAW - বিকাশ / নগদ - FINAL =====
-bot.action('withdraw', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let u=users[ctx.from.id]||{balance:0}; if((u.balance||0)<30) return ctx.reply('❌ ব্যালেন্স: '+(u.balance||0)+' টাকা\nসর্বনিম্ন: ৩০ টাকা\n৩০ টাকায় পাবা ২৬ টাকা (১৫% চার্জ)'); return ctx.reply('💸 উইথড্র\n\n💰 ব্যালেন্স: '+(u.balance||0)+' টাকা\nকোন মাধ্যমে টাকা নিবা?', {reply_markup:{inline_keyboard:[[{text:'📱 বিকাশ',callback_data:'w_bkash'},{text:'📱 নগদ',callback_data:'w_nagad'}]]}}); });
-bot.action(/^w_(bkash|nagad)$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let method = ctx.match[1]==='bkash' ? 'বিকাশ' : 'নগদ'; if(!ctx.session) ctx.session={}; ctx.session.withdrawMethod=method; ctx.session.waitingWithdrawNumber=true; return ctx.reply('📱 '+method+' সিলেক্ট করছো।\n\nএখন তোমার '+method+' নাম্বারটা পাঠাও\nযেমন: 01XXXXXXXXX'); });
+bot.action('withdraw', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let u = users[ctx.from.id] || { balance: 0 };
+  if ((u.balance || 0) < 30) return ctx.reply('❌ ব্যালেন্স: ' + (u.balance || 0) + ' টাকা\nসর্বনিম্ন: ৩০ টাকা\n৩০ টাকায় পাবা ২৬ টাকা (১৫% চার্জ)');
+  return ctx.reply('💸 উইথড্র\n\n💰 ব্যালেন্স: ' + (u.balance || 0) + ' টাকা\nকোন মাধ্যমে টাকা নিবা?', {
+    reply_markup: { inline_keyboard: [[{ text: '📱 বিকাশ', callback_data: 'w_bkash' }, { text: '📱 নগদ', callback_data: 'w_nagad' }]] }
+  });
+});
 
+bot.action(/^w_(bkash|nagad)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let method = ctx.match[1] === 'bkash' ? 'বিকাশ' : 'নগদ';
+  if (!ctx.session) ctx.session = {};
+  ctx.session.withdrawMethod = method;
+  ctx.session.waitingWithdrawNumber = true;
+  return ctx.reply('📱 ' + method + ' সিলেক্ট করছো।\n\nএখন তোমার ' + method + ' নাম্বারটা পাঠাও\nযেমন: 01XXXXXXXXX');
+});
 
-// ===== WD_SUBMIT - পুরানো ফ্লোকে নতুনের সাথে জোড়া =====
-bot.action('wd_submit', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let s=ctx.session||{}; let amt=s.wd_amount; let method=s.wd_method||s.withdrawMethod||'বিকাশ'; let number=s.wd_number||s.withdrawNumber; if(!amt || !number) return ctx.reply('❌ তথ্য পাই নাই! আবার /start দিয়ে উইথড্র করো।'); let u=users[ctx.from.id]||{balance:0}; if(amt>(u.balance||0)) return ctx.reply('❌ ব্যালেন্সে এত টাকা নাই!'); let net=Math.floor(amt*0.85); let wid=Date.now(); withdraws.push({id:wid,userId:ctx.from.id,name:ctx.from.first_name,method:method,number:number,amount:amt,net:net,status:'pending',time:new Date().toLocaleString('en-GB',{timeZone:'Asia/Dhaka'})}); save('withdraws.json',withdraws); users[ctx.from.id].balance=(u.balance||0)-amt; save('users.json',users); ctx.session={}; try{ await ctx.telegram.sendMessage(ADMIN_ID,'💸 নতুন উইথড্র!\n\n👤 '+ctx.from.first_name+'\n📱 '+method+': '+number+'\n💰 তুলছে: '+amt+' টাকা\n💸 পাঠাইতে হবে: '+net+' টাকা\n🆔 ID: '+wid, {reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:'wap_'+wid},{text:'❌ Reject',callback_data:'wrj_'+wid}]]}}); }catch(e){} return ctx.reply('✅ উইথড্র রিকোয়েস্ট পাঠাই দেওয়া হইছে!\n📱 '+method+': '+number+'\n💰 তুলছো: '+amt+' টাকা\n💸 পাবা: '+net+' টাকা (১৫% চার্জ কাটা)'); });
+// ===== WD_SUBMIT =====
+bot.action('wd_submit', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let s = ctx.session || {};
+  let amt = s.wd_amount;
+  let method = s.wd_method || s.withdrawMethod || 'বিকাশ';
+  let number = s.wd_number || s.withdrawNumber;
+  if (!amt || !number) return ctx.reply('❌ তথ্য পাই নাই! আবার /start দিয়ে উইথড্র করো।');
+  let u = users[ctx.from.id] || { balance: 0 };
+  if (amt > (u.balance || 0)) return ctx.reply('❌ ব্যালেন্সে এত টাকা নাই!');
+  let net = Math.floor(amt * 0.85);
+  let wid = Date.now();
+  withdraws.push({
+    id: wid,
+    userId: ctx.from.id,
+    name: ctx.from.first_name,
+    method: method,
+    number: number,
+    amount: amt,
+    net: net,
+    status: 'pending',
+    time: new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })
+  });
+  save('withdraws.json', withdraws);
+  users[ctx.from.id].balance = (u.balance || 0) - amt;
+  save('users.json', users);
+  ctx.session = {};
+  try {
+    await ctx.telegram.sendMessage(
+      ADMIN_ID,
+      '💸 নতুন উইথড্র!\n\n👤 ' + ctx.from.first_name + '\n📱 ' + method + ': ' + number + '\n💰 তুলছে: ' + amt + ' টাকা\n💸 পাঠাইতে হবে: ' + net + ' টাকা\n🆔 ID: ' + wid,
+      { reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'wap_' + wid }, { text: '❌ Reject', callback_data: 'wrj_' + wid }]] } }
+    );
+  } catch (e) {}
+  return ctx.reply('✅ উইথড্র রিকোয়েস্ট পাঠাই দেওয়া হইছে!\n📱 ' + method + ': ' + number + '\n💰 তুলছো: ' + amt + ' টাকা\n💸 পাবা: ' + net + ' টাকা (১৫% চার্জ কাটা)');
+});
 
+// ===== WITHDRAW LIST =====
+bot.action('wlist', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let list = withdraws.filter(x => x.status === 'pending');
+  if (!list.length) return ctx.reply('💸 উইথড্র লিস্ট\n\nএখনো কোনো পেন্ডিং উইথড্র নাই।');
+  await ctx.reply('💸 উইথড্র লিস্ট\n\nমোট পেন্ডিং: ' + list.length + 'টা\n👇 নিচে একটা একটা করে আসতেছে');
+  for (let w of list.slice(0, 5)) {
+    await ctx.telegram.sendMessage(
+      ctx.from.id,
+      '💸 উইথড্র রিকোয়েস্ট\n\n👤 ' + w.name + '\n📱 মেথড: ' + (w.method || 'বিকাশ') + '\n📞 নাম্বার: `' + w.number + '`\n💰 তুলছে: ' + w.amount + ' টাকা\n💸 পাঠাইতে হবে: ' + w.net + ' টাকা\n🕒 ' + w.time + '\n🆔 ID: ' + w.id + '\n\n👆 নাম্বারের উপর চাপ দিলেই কপি হবে',
+      {
+        parse_mode: 'Markdown',
+        reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'wap_' + w.id }, { text: '❌ Reject', callback_data: 'wrj_' + w.id }]] }
+      }
+    );
+  }
+});
 
-// ===== WITHDRAW LIST - Approve/Reject সহ =====
-bot.action('wlist', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let list=withdraws.filter(x=>x.status==='pending'); if(!list.length) return ctx.reply('💸 উইথড্র লিস্ট\n\nএখনো কোনো পেন্ডিং উইথড্র নাই।'); await ctx.reply('💸 উইথড্র লিস্ট\n\nমোট পেন্ডিং: '+list.length+'টা\n👇 নিচে একটা একটা করে আসতেছে'); for(let w of list.slice(0,5)){ await ctx.telegram.sendMessage(ctx.from.id, '💸 উইথড্র রিকোয়েস্ট\n\n👤 '+w.name+'\n📱 মেথড: '+(w.method||'বিকাশ')+'\n📞 নাম্বার: `'+w.number+'`\n💰 তুলছে: '+w.amount+' টাকা\n💸 পাঠাইতে হবে: '+w.net+' টাকা\n🕒 '+w.time+'\n🆔 ID: '+w.id+'\n\n👆 নাম্বারের উপর চাপ দিলেই কপি হবে', {parse_mode:'Markdown', reply_markup:{inline_keyboard:[[{text:'✅ Approve',callback_data:'wap_'+w.id},{text:'❌ Reject',callback_data:'wrj_'+w.id}]]}}); } });
+// ===== FINAL APPROVE/REJECT for awd =====
+bot.action(/^wap_([0-9]+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery('✅ Approve...'); } catch (e) {}
+  let w = withdraws.find(x => String(x._id || x.id) === String(ctx.match[1]));
+  if (!w) return ctx.reply('এই উইথড্রটা পাই নাই!');
+  if ((w._status || w.status) !== 'pending') return ctx.reply('এইটা আগেই ' + (w._status || w.status) + '!');
+  w._status = 'approved';
+  w.status = 'approved';
+  save('withdraws.json', withdraws);
+  let uid = w._userId || w.userId;
+  let nm = w._name || w.name || 'User';
+  let num = w._number || w.number || '';
+  let amt = w._amount || w.amount || 0;
+  let net = w._get || w.net || Math.floor(amt * 0.85);
+  let method = w._method || w.method || 'বিকাশ';
+  try {
+    await ctx.telegram.sendMessage(uid, '✅ আপনার withdraw টি সফল হয়েছে!\n\n📱 মেথড: ' + method + '\n📞 নাম্বার: ' + num + '\n💰 উইথড্র: ' + amt + ' Tk\n💸 পাইছেন: ' + net + ' Tk\n📤 টাকা পাঠাই দেওয়া হইছে, চেক করো।');
+  } catch (e) {}
+  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  return ctx.reply('✅ Approve Done!\n👤 ' + nm + ' কে ' + net + ' Tk পাঠাই দাও\n📱 ' + method + ': ' + num + '\n🗑️ রিকোয়েস্টটা ডিলিট হইছে।');
+});
 
+bot.action(/^wrj_([0-9]+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery('❌ Reject...'); } catch (e) {}
+  let w = withdraws.find(x => String(x._id || x.id) === String(ctx.match[1]));
+  if (!w) return ctx.reply('এই উইথড্রটা পাই নাই!');
+  if ((w._status || w.status) !== 'pending') return ctx.reply('এইটা আগেই ' + (w._status || w.status) + '!');
+  w._status = 'rejected';
+  w.status = 'rejected';
+  save('withdraws.json', withdraws);
+  let uid = w._userId || w.userId;
+  let amt = w._amount || w.amount || 0;
+  if (!users[uid]) users[uid] = { balance: 0 };
+  users[uid].balance = (users[uid].balance || 0) + amt;
+  save('users.json', users);
+  try {
+    await ctx.telegram.sendMessage(uid, '❌ আপনার withdraw টি reject হয়েছে!\n\n📌 আপনার account এ আপনার balance ফেরত দেওয়া হয়েছে।\n💰 ফেরত: ' + amt + ' Tk\n💰 এখন ব্যালেন্স: ' + users[uid].balance + ' Tk');
+  } catch (e) {}
+  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  return ctx.reply('❌ Reject Done!\n👤 ' + (w._name || w.name || 'User') + ' কে ' + amt + ' Tk ফেরত দেওয়া হইছে।\n🗑️ রিকোয়েস্টটা ডিলিট হইছে।');
+});
 
-// ===== FINAL APPROVE/REJECT for awd - _ field =====
-bot.action(/^wap_([0-9]+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery('✅ Approve...'); }catch(e){} let w=withdraws.find(x=>String(x._id||x.id)===String(ctx.match[1])); if(!w) return ctx.reply('এই উইথড্রটা পাই নাই!'); if((w._status||w.status)!=='pending') return ctx.reply('এইটা আগেই '+(w._status||w.status)+'!'); w._status='approved'; w.status='approved'; save('withdraws.json',withdraws); let uid=w._userId||w.userId; let nm=w._name||w.name||'User'; let num=w._number||w.number||''; let amt=w._amount||w.amount||0; let net=w._get||w.net||Math.floor(amt*0.85); let method=w._method||w.method||'বিকাশ'; try{ await ctx.telegram.sendMessage(uid,'✅ আপনার withdraw টি সফল হয়েছে!\n\n📱 মেথড: '+method+'\n📞 নাম্বার: '+num+'\n💰 উইথড্র: '+amt+' Tk\n💸 পাইছেন: '+net+' Tk\n📤 টাকা পাঠাই দেওয়া হইছে, চেক করো।'); }catch(e){} try{ await ctx.deleteMessage(ctx.callbackQuery.message.message_id); }catch(e){} return ctx.reply('✅ Approve Done!\n👤 '+nm+' কে '+net+' Tk পাঠাই দাও\n📱 '+method+': '+num+'\n🗑️ রিকোয়েস্টটা ডিলিট হইছে।'); });
-bot.action(/^wrj_([0-9]+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery('❌ Reject...'); }catch(e){} let w=withdraws.find(x=>String(x._id||x.id)===String(ctx.match[1])); if(!w) return ctx.reply('এই উইথড্রটা পাই নাই!'); if((w._status||w.status)!=='pending') return ctx.reply('এইটা আগেই '+(w._status||w.status)+'!'); w._status='rejected'; w.status='rejected'; save('withdraws.json',withdraws); let uid=w._userId||w.userId; let amt=w._amount||w.amount||0; if(!users[uid]) users[uid]={balance:0}; users[uid].balance=(users[uid].balance||0)+amt; save('users.json',users); try{ await ctx.telegram.sendMessage(uid,'❌ আপনার withdraw টি reject হয়েছে!\n\n📌 আপনার account এ আপনার balance ফেরত দেওয়া হয়েছে।\n💰 ফেরত: '+amt+' Tk\n💰 এখন ব্যালেন্স: '+users[uid].balance+' Tk'); }catch(e){} try{ await ctx.deleteMessage(ctx.callbackQuery.message.message_id); }catch(e){} return ctx.reply('❌ Reject Done!\n👤 '+(w._name||w.name||'User')+' কে '+amt+' Tk ফেরত দেওয়া হইছে।\n🗑️ রিকোয়েস্টটা ডিলিট হইছে।'); });
-
-
-// ===== REFER BONUS SYSTEM =====
-if(typeof settings==='undefined') var settings={referBonus:5};
-try{ settings = JSON.parse(require('fs').readFileSync('settings.json','utf8')); }catch(e){ try{ require('fs').writeFileSync('settings.json', JSON.stringify({referBonus:5})); }catch(e2){} }
-if(!settings.referBonus) settings.referBonus=5;
-function saveSettings(){ try{ require('fs').writeFileSync('settings.json', JSON.stringify(settings)); }catch(e){} }
-function showReferPanel(ctx){
-  return ctx.reply('🎁 Refer Bonus সেটিং\n\n💰 বর্তমান বোনাস: '+settings.referBonus+' টাকা\n\nএকজনকে রেফার করলে ইউজার পাবো '+settings.referBonus+' টাকা।\n👇 নিচ থেকে কমাও / বাড়াও', {reply_markup:{inline_keyboard:[
-    [{text:'➖ 1',callback_data:'ref_m1'},{text:'➕ 1',callback_data:'ref_p1'}],
-    [{text:'➖ 5',callback_data:'ref_m5'},{text:'➕ 5',callback_data:'ref_p5'}],
-    [{text:'➖ 10',callback_data:'ref_m10'},{text:'➕ 10',callback_data:'ref_p10'}],
-    [{text:'✏️ নিজে লিখে সেট করো',callback_data:'ref_custom'}],
-    [{text:'⬅️ অ্যাডমিন প্যানেল',callback_data:'admin_back'}]
-  ]}});
+// ===== REFER BONUS PANEL =====
+function showReferPanel(ctx) {
+  return ctx.reply(
+    '🎁 Refer Bonus সেটিং\n\n💰 বর্তমান বোনাস: ' + settings.referBonus + ' টাকা\n\nএকজনকে রেফার করলে ইউজার পাবো ' + settings.referBonus + ' টাকা।\n👇 নিচ থেকে কমাও / বাড়াও',
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '➖ 1', callback_data: 'ref_m1' }, { text: '➕ 1', callback_data: 'ref_p1' }],
+          [{ text: '➖ 5', callback_data: 'ref_m5' }, { text: '➕ 5', callback_data: 'ref_p5' }],
+          [{ text: '➖ 10', callback_data: 'ref_m10' }, { text: '➕ 10', callback_data: 'ref_p10' }],
+          [{ text: '✏️ নিজে লিখে সেট করো', callback_data: 'ref_custom' }],
+          [{ text: '⬅️ অ্যাডমিন প্যানেল', callback_data: 'admin_back' }]
+        ]
+      }
+    }
+  );
 }
-bot.action('arefer', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} return showReferPanel(ctx); });
-bot.command('referbonus', async (ctx)=>{ if(String(ctx.from.id)!==String(ADMIN_ID)) return ctx.reply('❌ তুমি অ্যাডমিন না!'); return showReferPanel(ctx); });
-bot.action(/^ref_([mp])(\d+)$/, async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} let sign=ctx.match[1]==='p'?1:-1; let val=parseInt(ctx.match[2]); settings.referBonus=Math.max(0, settings.referBonus + sign*val); saveSettings(); try{ await ctx.editMessageText('🎁 Refer Bonus সেটিং\n\n💰 বর্তমান বোনাস: '+settings.referBonus+' টাকা\n\nএকজনকে রেফার করলে ইউজার পাবো '+settings.referBonus+' টাকা।', {reply_markup:{inline_keyboard:[[{text:'➖ 1',callback_data:'ref_m1'},{text:'➕ 1',callback_data:'ref_p1'}],[{text:'➖ 5',callback_data:'ref_m5'},{text:'➕ 5',callback_data:'ref_p5'}],[{text:'➖ 10',callback_data:'ref_m10'},{text:'➕ 10',callback_data:'ref_p10'}],[{text:'✏️ নিজে লিখে সেট করো',callback_data:'ref_custom'}],[{text:'⬅️ অ্যাডমিন প্যানেল',callback_data:'admin_back'}]]}}); }catch(e){ return showReferPanel(ctx); } });
-bot.action('ref_custom', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} if(!ctx.session) ctx.session={}; ctx.session.waitingReferBonus=true; return ctx.reply('✏️ নতুন Refer Bonus কত করবা?\n\nশুধু সংখ্যাটা পাঠাও, যেমন: 10\nবর্তমান: '+settings.referBonus+' টাকা'); });
-bot.action('admin_back', async (ctx)=>{ try{ await ctx.answerCbQuery(); }catch(e){} try{ await ctx.deleteMessage(ctx.callbackQuery.message.message_id); }catch(e){} return ctx.reply('⬅️ /admin লিখে অ্যাডমিন প্যানেলে যাও'); });
 
+bot.action('arefer', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  return showReferPanel(ctx);
+});
+
+bot.command('referbonus', async (ctx) => {
+  if (String(ctx.from.id) !== String(ADMIN_ID)) return ctx.reply('❌ তুমি অ্যাডমিন না!');
+  return showReferPanel(ctx);
+});
+
+bot.action(/^ref_([mp])(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  let sign = ctx.match[1] === 'p' ? 1 : -1;
+  let val = parseInt(ctx.match[2]);
+  settings.referBonus = Math.max(0, Number(settings.referBonus || 0) + sign * val);
+  saveSettings();
+  try {
+    await ctx.editMessageText(
+      '🎁 Refer Bonus সেটিং\n\n💰 বর্তমান বোনাস: ' + settings.referBonus + ' টাকা\n\nএকজনকে রেফার করলে ইউজার পাবো ' + settings.referBonus + ' টাকা।',
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '➖ 1', callback_data: 'ref_m1' }, { text: '➕ 1', callback_data: 'ref_p1' }],
+            [{ text: '➖ 5', callback_data: 'ref_m5' }, { text: '➕ 5', callback_data: 'ref_p5' }],
+            [{ text: '➖ 10', callback_data: 'ref_m10' }, { text: '➕ 10', callback_data: 'ref_p10' }],
+            [{ text: '✏️ নিজে লিখে সেট করো', callback_data: 'ref_custom' }],
+            [{ text: '⬅️ অ্যাডমিন প্যানেল', callback_data: 'admin_back' }]
+          ]
+        }
+      }
+    );
+  } catch (e) {
+    return showReferPanel(ctx);
+  }
+});
+
+bot.action('ref_custom', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.waitingReferBonus = true;
+  return ctx.reply('✏️ নতুন Refer Bonus কত করবা?\n\nশুধু সংখ্যাটা পাঠাও, যেমন: 10\nবর্তমান: ' + settings.referBonus + ' টাকা');
+});
+
+bot.action('admin_back', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+  return ctx.reply('⬅️ /admin লিখে অ্যাডমিন প্যানেলে যাও');
+});
 
 // ===== PROFILE SYSTEM =====
-async function showProfile(ctx){
-  let uid = ctx.from.id;
-  let u = users[uid] || {balance:0};
+async function showProfile(ctx) {
+  let uid = String(ctx.from.id);
+  let u = users[uid] || { balance: 0 };
   let bal = u.balance || 0;
-  // মোট উইথড্র - approved গুলা যোগ করো
-  let myWd = withdraws.filter(x=>String(x._userId||x.userId)===String(uid) && (x._status||x.status)==='approved');
-  let totalWd = myWd.reduce((s,x)=>s+((x._amount||x.amount)||0), 0);
-  // মোট ইনকাম = ব্যালেন্স + মোট উইথড্র + রিজেক্ট হওয়া বাদে (এইটাই সঠিক হিসাব)
-  let totalEarn = (u.totalEarned || 0); if(!totalEarn) totalEarn = Number(bal||0) + Number(totalWd||0);
-  if(!totalEarn) totalEarn = bal + totalWd;
-  // মোট রেফার - users থেকে গোনো
+  let myWd = withdraws.filter(x => String(x._userId || x.userId) === uid && (x._status || x.status) === 'approved');
+  let totalWd = myWd.reduce((s, x) => s + ((x._amount || x.amount) || 0), 0);
+  let totalEarn = u.totalEarned || (Number(bal || 0) + Number(totalWd || 0));
+
   let referCount = 0;
-  try{
-    for(let k in users){
+  try {
+    for (let k in users) {
       let uu = users[k];
-      if(String(uu.referredBy||uu.refBy||uu.referrer||'')===String(uid)) referCount++;
+      if (String(uu.referredBy || uu.refBy || uu.referrer || '') === uid) referCount++;
     }
-    if(u.referCount) referCount = Math.max(referCount, u.referCount);
-    if(u.referrals) referCount = Math.max(referCount, u.referrals.length || u.referrals);
-  }catch(e){}
-  let bonus = (typeof settings!=='undefined' && settings.referBonus) ? settings.referBonus : 5;
-  let botName = 'Incomehousebdbot';
-  try{ let me = await ctx.telegram.getMe(); botName = me.username; }catch(e){}
-  let link = 'https://t.me/'+botName+'?start='+uid;
-  return ctx.reply('👤 আমার প্রোফাইল\n\n👤 নাম: '+(ctx.from.first_name||'User')+'\n🆔 ID: '+uid+'\n\n💰 বর্তমান ব্যালেন্স: '+bal+' টাকা\n💸 মোট ইনকাম: '+totalEarn+' টাকা\n🏧 মোট উইথড্র: '+totalWd+' টাকা\n👥 মোট রেফার: '+referCount+' জন\n\n🎁 রেফার বোনাস: '+bonus+' টাকা / জন\n🔗 রেফার লিংক:\n`'+link+'`\n\n👆 লিংকটা কপি করে বন্ধুকে পাঠাও', mainKb());
-  btns.push([{text:'👤 প্রোফাইল',callback_data:'profile'}]);
+    if (u.referCount) referCount = Math.max(referCount, u.referCount);
+    if (u.referrals) referCount = Math.max(referCount, u.referrals.length || u.referrals);
+  } catch (e) {}
+
+  let bonus = (typeof settings !== 'undefined' && typeof settings.referBonus === 'number') ? settings.referBonus : 5;
+  const botName = await getBotUsername(ctx);
+  let link = 'https://t.me/' + botName + '?start=' + uid;
+
+  return ctx.reply(
+    '👤 আমার প্রোফাইল\n\n👤 নাম: ' + (ctx.from.first_name || 'User') + '\n🆔 ID: ' + uid +
+    '\n\n💰 বর্তমান ব্যালেন্স: ' + bal + ' টাকা\n💸 মোট ইনকাম: ' + totalEarn + ' টাকা\n🏧 মোট উইথড্র: ' + totalWd + ' টাকা\n👥 মোট রেফার: ' + referCount + ' জন' +
+    '\n\n🎁 রেফার বোনাস: ' + bonus + ' টাকা / জন\n🔗 রেফার লিংক:\n`' + link + '`\n\n👆 লিংকটা কপি করে বন্ধুকে পাঠাও',
+    mainKb()
+  );
 }
+
 bot.hears('👤 প্রোফাইল', showProfile);
 bot.action('profile', showProfile);
 bot.action('myprofile', showProfile);
 bot.action('my_profile', showProfile);
-bot.command('profile', async (ctx)=>{ return showProfile(ctx); });
-bot.command('myprofile', async (ctx)=>{ return showProfile(ctx); });
+bot.command('profile', async (ctx) => { return showProfile(ctx); });
+bot.command('myprofile', async (ctx) => { return showProfile(ctx); });
 
 // GROUP BLOCK - গ্রুপে বট কাজ করবো না, শুধু প্রাইভেটে
-bot.use(async (ctx, next)=>{ try{ if(ctx.chat && ctx.chat.type!=='private'){ if(ctx.message && ctx.message.text && ctx.message.text.startsWith('/start')) return; return next(); } }catch(e){} return next(); });
-
-
-bot.catch((err, ctx)=>{ console.log('Bot error, but NOT crashing:', err.message); try{ if(ctx && ctx.reply) ctx.reply('❌ একটা সমস্যা হইছে, আবার চেষ্টা করো।'); }catch(e){} });
-function filterGroupId(id){ return String(id).startsWith('-'); }
-process.on('unhandledRejection', (e)=>{ console.log('Unhandled, but NOT crashing:', e.message); });
-process.on('uncaughtException', (e)=>{ console.log('Uncaught, but NOT crashing:', e.message); });
-bot.on('text', (ctx) => {
-  let t = ctx.message.text || '';
-  if (t.includes('/admin')) {
-    if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');
-    return ctx.reply('🛠️ অ্যাডমিন প্যানেল');
-  }
-  if (t.includes('উইথড্র')) {
-    return ctx.reply('💸 উইথড্র\nতোমার ব্যালেন্স: ' + users[ctx.from.id].balance + ' টাকা');
-  }
-  if (t.includes('অ্যাড দেখুন')) {
-    return ctx.reply('🎬 অ্যাড দেখুন\nঅ্যাড দেখে ইনকাম করো!');
-  }
+bot.use(async (ctx, next) => {
+  try {
+    if (ctx.chat && ctx.chat.type !== 'private') {
+      if (ctx.message && ctx.message.text && ctx.message.text.startsWith('/start')) return;
+      return next();
+    }
+  } catch (e) {}
+  return next();
 });
+
+bot.catch((err, ctx) => {
+  console.log('Bot error, but NOT crashing:', err.message);
+  try { if (ctx && ctx.reply) ctx.reply('❌ একটা সমস্যা হইছে, আবার চেষ্টা করো।'); } catch (e) {}
+});
+
+function filterGroupId(id) { return String(id).startsWith('-'); }
+process.on('unhandledRejection', (e) => { console.log('Unhandled, but NOT crashing:', e.message); });
+process.on('uncaughtException', (e) => { console.log('Uncaught, but NOT crashing:', e.message); });
+
 bot.launch();
 console.log('Server is running on port 3000');
