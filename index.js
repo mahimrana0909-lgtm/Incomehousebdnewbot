@@ -30,9 +30,12 @@ let withdraws=load('withdraws.json',[]);
 bot.on('text', async (ctx, next) => {
   let t = (ctx.message.text || '').trim();
   if (t.includes('/admin')) {
-    if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');
-    return ctx.reply('🛠️ অ্যাডমিন প্যানেল\n\nমোট ইউজার: ' + Object.keys(users).length);
-  }
+    if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');return ctx.reply('🛠️ অ্যাডমিন প্যানেল\n\n👤 তুমি অ্যাডমিন\n📊 মোট ইউজার: ' + Object.keys(users).length + '\n💸 মোট উইথড্র রিকোয়েস্ট: ' + withdraws.length, { reply_markup: { inline_keyboard: [
+  [{ text: '👥 ইউজার লিস্ট', callback_data: 'admin_users' }, { text: '💸 উইথড্র লিস্ট', callback_data: 'admin_withdraws' }],
+  [{ text: '📝 টাস্ক লিস্ট', callback_data: 'admin_tasks' }, { text: '🎬 অ্যাড লিস্ট', callback_data: 'admin_ads' }],
+  [{ text: '💰 ব্যালেন্স দাও', callback_data: 'admin_addbal' }, { text: '📢 ব্রডকাস্ট', callback_data: 'admin_broadcast' }],
+  [{ text: '⚙️ সেটিং', callback_data: 'admin_settings' }]
+] } });
   if (ctx.session && ctx.session.waitingFor === 'withdraw_number') {
     ctx.session.withdrawNumber = t;
     ctx.session.waitingFor = 'withdraw_amount';
