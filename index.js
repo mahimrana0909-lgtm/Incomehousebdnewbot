@@ -45,12 +45,14 @@ const CATS = [
   '➕ টিকটক ফলো',
   '❤️ টিকটক লাইক',
   '💼 মাইক্রো জব',
-  '📧 জিমেইল সেল'
+  '📧 জিমেইল সেল',
+  '🆕 নিউ জিমেইল সেল'
 ];
 
-const LIMIT_EXCLUDED_CATS = ['💼 মাইক্রো জব', '📧 জিমেইল সেল'];
-const MIN_LIMITED_PRICE = 0.1; // সর্বনিম্ন ১০ পয়সা (0.10 টাকা)
-const MAX_TASK_LIMIT = 100;   // সর্বোচ্চ লিমিট ১০০
+const LIMIT_EXCLUDED_CATS = ['💼 মাইক্রো জব', '📧 জিমেইল সেল', '🆕 নিউ জিমেইল সেল'];
+const MIN_LIMITED_PRICE = 0.1;  // সর্বনিম্ন ১০ পয়সা (0.10 টাকা)
+const MIN_TASK_LIMIT = 0;       // সর্বনিম্ন লিমিট 0
+const MAX_TASK_LIMIT = 100000;  // সর্বোচ্চ লিমিট 100,000 (এক লক্ষ)
 
 function hasLimitSystem(cat) {
   return !LIMIT_EXCLUDED_CATS.includes(cat);
@@ -68,9 +70,24 @@ function formatTk(val) {
 }
 
 function clampLimit(val) {
-  const n = parseInt(val);
-  if (isNaN(n) || n < 1) return MAX_TASK_LIMIT;
-  return Math.min(MAX_TASK_LIMIT, n);
+  const n = parseInt(val, 10);
+  if (isNaN(n)) return MAX_TASK_LIMIT;
+  if (n < MIN_TASK_LIMIT) return MIN_TASK_LIMIT;
+  if (n > MAX_TASK_LIMIT) return MAX_TASK_LIMIT;
+  return n;
+}
+
+// ===== TWO-COLUMN (দুই সাইডে) BUTTON PAIR HELPER =====
+function toTwoColumns(buttons) {
+  const rows = [];
+  for (let i = 0; i < buttons.length; i += 2) {
+    if (i + 1 < buttons.length) {
+      rows.push([buttons[i], buttons[i + 1]]);
+    } else {
+      rows.push([buttons[i]]);
+    }
+  }
+  return rows;
 }
 
 function codeOf(cat) { return 'c' + (CATS.indexOf(cat) + 1); }
@@ -84,11 +101,13 @@ let ads = load('ads.json', []);
 let withdraws = load('withdraws.json', []);
 let proofs = load('proofs.json', []);
 let gmails = load('gmails.json', []);
+let newGmails = load('new_gmails.json', []);
 
-// ===== SETTINGS: REFER BONUS, GMAIL RATE & MICRO JOB CONFIG =====
+// ===== SETTINGS: REFER BONUS, GMAIL RATE, NEW GMAIL RATE & MICRO JOB CONFIG =====
 let settings = load('settings.json', {
   referBonus: 5,
   gmailRate: 10,
+  newGmailRate: 12,
   microJob: {
     jobId: 1,
     description: 'নিচের লিংকে গিয়ে নির্দেশনা অনুযায়ী কাজটি সম্পন্ন করুন এবং একটি পরিষ্কার স্ক্রিনশট তুলে প্রুফ জমা দিন।',
@@ -99,6 +118,7 @@ let settings = load('settings.json', {
 
 if (typeof settings.referBonus !== 'number' || isNaN(settings.referBonus)) settings.referBonus = 5;
 if (typeof settings.gmailRate !== 'number' || isNaN(settings.gmailRate)) settings.gmailRate = 10;
+if (typeof settings.newGmailRate !== 'number' || isNaN(settings.newGmailRate)) settings.newGmailRate = 12;
 if (!settings.microJob || typeof settings.microJob !== 'object') {
   settings.microJob = {
     jobId: 1,
@@ -113,6 +133,64 @@ function saveSettings() {
   save('settings.json', settings);
 }
 
+// ===== AUTO GENERATE NEW GMAIL USERNAME & PASSWORD =====
+function generateNewGmailCredentials(firstName, userId) {
+  const cleanName = String(firstName || 'user')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 8) || 'user';
+  const uidTail = String(userId).slice(-3);
+
+  let email = '';
+  let attempts = 0;
+  do {
+    const randNum = Math.floor(1000 + Math.random() * 9000);
+    email = `ihbd.${cleanName}${uidTail}${randNum}@gmail.com`;
+    attempts++;
+  } while (
+    attempts < 25 &&
+    (isGmailAlreadySubmitted(email) || newGmails.some(x => String(x.email).toLowerCase() === email))
+  );
+
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const special = '@#';
+
+  let pass = '';
+  pass += upper[Math.floor(Math.random() * upper.length)];
+  pass += lower[Math.floor(Math.random() * lower.length)];
+  for (let i = 0; i < 6; i++) {
+    pass += digits[Math.floor(Math.random() * digits.length)];
+  }
+  pass += special[Math.floor(Math.random() * special.length)];
+  pass += lower[Math.floor(Math.random() * lower.length)];
+
+  return { email, password: pass };
+}
+
+function verifyGeneratedNewGmail(entry) {
+  if (!entry || !entry.email || !entry.password) {
+    return { ok: false, reason: 'তথ্য অসম্পূর্ণ রয়েছে।' };
+  }
+  const emailLower = String(entry.email).trim().toLowerCase();
+  if (!emailLower.endsWith('@gmail.com') || emailLower.length < 15) {
+    return { ok: false, reason: 'জিমেইল ইউজারনেম ফরম্যাট সঠিক নয়।' };
+  }
+  if (String(entry.password).length < 8) {
+    return { ok: false, reason: 'পাসওয়ার্ডের দৈর্ঘ্য সঠিক নয়।' };
+  }
+  const duplicate = newGmails.some(
+    x => x.id !== entry.id &&
+      String(x.email).toLowerCase() === emailLower &&
+      x.status !== 'rejected'
+  );
+  if (duplicate) {
+    return { ok: false, reason: 'এই জিমেইলটি ইতিমধ্যে জমা হয়েছে।' };
+  }
+  return { ok: true };
+}
+
 // ===== HELPER: LIMIT & AUTO DELETE FOR LIMITED TASKS =====
 function incrementTaskLimitCount(taskId) {
   const idx = tasks.findIndex(x => String(x.id) === String(taskId));
@@ -123,7 +201,7 @@ function incrementTaskLimitCount(taskId) {
     return { deleted: false, task: t };
   }
 
-  const maxLimit = clampLimit(t.limit || MAX_TASK_LIMIT);
+  const maxLimit = clampLimit(t.limit !== undefined ? t.limit : MAX_TASK_LIMIT);
   const currentDone = Number(t.completedCount || 0) + 1;
   t.completedCount = currentDone;
   t.limit = maxLimit;
@@ -204,6 +282,10 @@ function getNextGmailSerial() {
   return gmails.length + 1;
 }
 
+function getNextNewGmailSerial() {
+  return newGmails.length + 1;
+}
+
 function isGmailAlreadySubmitted(email) {
   const clean = String(email).trim().toLowerCase();
   return gmails.some(g => String(g.email).trim().toLowerCase() === clean && g.status !== 'rejected');
@@ -222,11 +304,10 @@ function mainKb() {
   return {
     reply_markup: {
       keyboard: [
-        [{ text: '📋 মাইক্রো টাস্ক' }],
+        [{ text: '📋 মাইক্রো টাস্ক' }, { text: '👤 প্রোফাইল' }],
         [{ text: '👥 রেফার' }, { text: '🛠 সাপোর্ট' }],
         [{ text: '💰 ব্যালেন্স' }, { text: '💸 উইথড্র' }],
-        [{ text: '👤 প্রোফাইল' }],
-        [{ text: '🎬 অ্যাড দেখুন' }]
+        [{ text: '🎬 অ্যাড দেখুন' }, { text: '🆕 নিউ জিমেইল সেল' }]
       ],
       resize_keyboard: true
     }
@@ -249,14 +330,28 @@ async function isJoinedChannel(ctx, userId) {
   return checkMemberInChannel(ctx, FORCE_CHANNEL, userId);
 }
 
-async function sendForceJoinPrompt(ctx) {
+async function sendPremiumWelcomeAndJoinPrompt(ctx, firstName) {
+  const safeName = firstName || 'সম্মানিত ইউজার';
   return ctx.reply(
-    '⚠️ বট ব্যবহার করতে হলে আগে আমাদের অফিশিয়াল চ্যানেলে জয়েন করতে হবে!\n\n📢 চ্যানেল: ' + FORCE_CHANNEL + '\n\n১. নিচের বাটনে চাপ দিয়ে চ্যানেলে জয়েন করো\n২. তারপর "✅ জয়েন করেছি" বাটনে চাপ দাও',
+    '👑✨ *INCOME HOUSE BD — PREMIUM BOT* ✨👑\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '👋 স্বাগতম *' + safeName + '*! আপনাকে আমাদের বটে আন্তরিক স্বাগতম।\n\n' +
+    '💎 এখানে আপনি সহজেই মাইক্রো টাস্ক, রেফার ও জিমেইল কাজের মাধ্যমে আয় করতে পারবেন।\n\n' +
+    '📢 *অফিশিয়াল চ্যানেল:* `' + FORCE_CHANNEL + '`\n' +
+    '🛠 *অফিশিয়াল সাপোর্ট:* `' + SUPPORT_USERNAME + '`\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '👇 শুরু করতে নিচের বাটন থেকে চ্যানেলে জয়েন করুন বা সাপোর্টে প্রশ্ন করুন:',
     {
+      parse_mode: 'Markdown',
       reply_markup: {
         inline_keyboard: [
-          [{ text: '📢 চ্যানেলে জয়েন করুন', url: FORCE_CHANNEL_URL }],
-          [{ text: '✅ জয়েন করেছি', callback_data: 'check_join' }]
+          [
+            { text: '📢 চ্যানেল (' + FORCE_CHANNEL + ')', url: FORCE_CHANNEL_URL },
+            { text: '💬 সাপোর্ট (' + SUPPORT_USERNAME + ')', url: SUPPORT_URL }
+          ],
+          [
+            { text: '✅ জয়েন করেছি', callback_data: 'check_join' }
+          ]
         ]
       }
     }
@@ -302,12 +397,15 @@ async function completeUserStart(ctx, userId, firstName, refId) {
   }
 
   return ctx.reply(
-    '👋 স্বাগতম Income House BD তে!\n💰 ব্যালেন্স: ' + formatTk(users[id].balance || 0) + ' Tk\n\n👇 নিচ থেকে বাছো:',
-    mainKb()
+    '👑 *স্বাগতম Income House BD তে!*\n' +
+    '💰 বর্তমান ব্যালেন্স: *' + formatTk(users[id].balance || 0) + ' Tk*\n' +
+    '📢 চ্যানেল: `' + FORCE_CHANNEL + '` | 🛠 সাপোর্ট: `' + SUPPORT_USERNAME + '`\n\n' +
+    '👇 নিচ থেকে বাছো:',
+    { parse_mode: 'Markdown', ...mainKb() }
   );
 }
 
-// ===== START COMMAND WITH FORCE JOIN =====
+// ===== START COMMAND WITH PREMIUM WELCOME & FORCE JOIN =====
 bot.start(async (ctx) => {
   if (!ctx.session) ctx.session = {};
   ctx.session.gmailStep = null;
@@ -326,7 +424,7 @@ bot.start(async (ctx) => {
   const joined = await isJoinedChannel(ctx, id);
   if (!joined) {
     ctx.session.pendingRefId = refId || null;
-    return sendForceJoinPrompt(ctx);
+    return sendPremiumWelcomeAndJoinPrompt(ctx, ctx.from.first_name);
   }
 
   const finalRef = refId || ctx.session.pendingRefId || null;
@@ -343,11 +441,14 @@ bot.action('check_join', async (ctx) => {
 
   if (!joined) {
     return ctx.reply(
-      '❌ এখনো চ্যানেলে জয়েন দেখাচ্ছে না!\nআগে ' + FORCE_CHANNEL + ' চ্যানেলে জয়েন করে আবার "✅ জয়েন করেছি" বাটনে চাপ দাও।',
+      '❌ এখনো ' + FORCE_CHANNEL + ' চ্যানেলে জয়েন দেখাচ্ছে না!\nআগে চ্যানেলে জয়েন করে আবার "✅ জয়েন করেছি" বাটনে চাপ দাও।\n\n🛠 কোনো প্রশ্ন থাকলে সাপোর্টে যোগাযোগ করো: ' + SUPPORT_USERNAME,
       {
         reply_markup: {
           inline_keyboard: [
-            [{ text: '📢 চ্যানেলে জয়েন করুন', url: FORCE_CHANNEL_URL }],
+            [
+              { text: '📢 চ্যানেল (' + FORCE_CHANNEL + ')', url: FORCE_CHANNEL_URL },
+              { text: '💬 সাপোর্ট (' + SUPPORT_USERNAME + ')', url: SUPPORT_URL }
+            ],
             [{ text: '✅ জয়েন করেছি', callback_data: 'check_join' }]
           ]
         }
@@ -361,13 +462,172 @@ bot.action('check_join', async (ctx) => {
   return completeUserStart(ctx, id, ctx.from.first_name, pendingRef);
 });
 
+// ===== OPEN NEW GMAIL CREATOR FLOW =====
+async function openNewGmailCreator(ctx) {
+  if (!ctx.session) ctx.session = {};
+  ctx.session.gmailStep = null;
+  ctx.session.tempGmail = null;
+
+  const rate = formatTk(settings.newGmailRate || 12);
+  const existingDraft = ctx.session.generatedNewGmail;
+
+  if (existingDraft && existingDraft.email && existingDraft.password) {
+    return ctx.reply(
+      '🆕 *নিউ জিমেইল সেল (অটো জেনারেটেড)*\n\n' +
+      '💰 রেট: *' + rate + ' টাকা* / পিস\n\n' +
+      '📧 *জিমেইল ইউজারনেম:* `' + existingDraft.email + '`\n' +
+      '🔑 *পাসওয়ার্ড:* `' + existingDraft.password + '`\n\n' +
+      '১️⃣ উপরের জিমেইল ও পাসওয়ার্ড কপি করে নতুন জিমেইল খুলুন\n' +
+      '২️⃣ খোলা হয়ে গেলে নিচে *"আমি জিমেইল খুলছি"* বাটনে চাপ দিন',
+      {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ আমি জিমেইল খুলছি', callback_data: 'confirm_new_gmail_created' },
+              { text: '🔄 নতুন ইউজারনেম নিন', callback_data: 'regen_new_gmail' }
+            ],
+            [
+              { text: '❌ বাতিল করুন', callback_data: 'cancel_new_gmail' }
+            ]
+          ]
+        }
+      }
+    );
+  }
+
+  const creds = generateNewGmailCredentials(ctx.from.first_name, ctx.from.id);
+  const draft = {
+    email: creds.email,
+    password: creds.password,
+    createdAt: Date.now()
+  };
+  ctx.session.generatedNewGmail = draft;
+
+  return ctx.reply(
+    '🆕 *নিউ জিমেইল সেল (অটো জেনারেটেড)*\n\n' +
+    '💰 রেট: *' + rate + ' টাকা* / পিস\n\n' +
+    '📧 *জিমেইল ইউজারনেম:* `' + draft.email + '`\n' +
+    '🔑 *পাসওয়ার্ড:* `' + draft.password + '`\n\n' +
+    '১️⃣ উপরের জিমেইল ও পাসওয়ার্ড কপি করে নতুন জিমেইল খুলুন\n' +
+    '২️⃣ খোলা হয়ে গেলে নিচে *"আমি জিমেইল খুলছি"* বাটনে চাপ দিন',
+    {
+      parse_mode: 'Markdown',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '✅ আমি জিমেইল খুলছি', callback_data: 'confirm_new_gmail_created' },
+            { text: '🔄 নতুন ইউজারনেম নিন', callback_data: 'regen_new_gmail' }
+          ],
+          [
+            { text: '❌ বাতিল করুন', callback_data: 'cancel_new_gmail' }
+          ]
+        ]
+      }
+    }
+  );
+}
+
+bot.hears('🆕 নিউ জিমেইল সেল', (ctx) => openNewGmailCreator(ctx));
+
+bot.action('regen_new_gmail', async (ctx) => {
+  try { await ctx.answerCbQuery('নতুন জিমেইল তৈরি হচ্ছে...'); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  const creds = generateNewGmailCredentials(ctx.from.first_name, ctx.from.id);
+  ctx.session.generatedNewGmail = {
+    email: creds.email,
+    password: creds.password,
+    createdAt: Date.now()
+  };
+  return openNewGmailCreator(ctx);
+});
+
+bot.action('cancel_new_gmail', async (ctx) => {
+  try { await ctx.answerCbQuery('বাতিল করা হয়েছে'); } catch (e) {}
+  if (ctx.session) ctx.session.generatedNewGmail = null;
+  return ctx.reply('❌ নিউ জিমেইল সেল প্রক্রিয়া বাতিল করা হয়েছে।', mainKb());
+});
+
+bot.action('confirm_new_gmail_created', async (ctx) => {
+  try { await ctx.answerCbQuery('ভেরিফাই করা হচ্ছে...'); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  const draft = ctx.session.generatedNewGmail;
+
+  if (!draft || !draft.email || !draft.password) {
+    return ctx.reply('❌ আগে "🆕 নিউ জিমেইল সেল" থেকে জিমেইল ইউজারনেম ও পাসওয়ার্ড নিন।', mainKb());
+  }
+
+  const check = verifyGeneratedNewGmail(draft);
+  if (!check.ok) {
+    return ctx.reply('❌ ভেরিফিকেশন ব্যর্থ হয়েছে: ' + check.reason);
+  }
+
+  const rate = roundMoney(settings.newGmailRate || 12);
+  const gid = Date.now();
+  const serialNo = getNextNewGmailSerial();
+  const timeStr = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
+
+  const entry = {
+    serialNo: serialNo,
+    id: gid,
+    userId: ctx.from.id,
+    name: ctx.from.first_name || 'User',
+    email: draft.email,
+    password: draft.password,
+    rate: rate,
+    verifiedByBot: true,
+    status: 'pending',
+    time: timeStr
+  };
+
+  newGmails.push(entry);
+  save('new_gmails.json', newGmails);
+  ctx.session.generatedNewGmail = null;
+
+  try {
+    await ctx.telegram.sendMessage(
+      ADMIN_ID,
+      '🔢 সিরিয়াল #' + serialNo + '\n🆕 *নতুন জিমেইল ভেরিফাইড রিকোয়েস্ট!*\n\n' +
+      '👤 ইউজার: ' + entry.name + ' (`' + entry.userId + '`)\n' +
+      '📧 জিমেইল: `' + entry.email + '`\n' +
+      '🔑 পাসওয়ার্ড: `' + entry.password + '`\n' +
+      '💰 রেট: *' + formatTk(rate) + ' টাকা*\n' +
+      '🕒 সময়: ' + timeStr + '\n🆔 ID: ' + gid,
+      {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Approve (' + formatTk(rate) + ' Tk)', callback_data: 'ngok_' + gid },
+              { text: '❌ Reject', callback_data: 'ngrj_' + gid }
+            ]
+          ]
+        }
+      }
+    );
+  } catch (e) {
+    console.log('Admin new gmail notify error:', e.message);
+  }
+
+  return ctx.reply(
+    '✅ *ভেরিফিকেশন সম্পন্ন হয়েছে এবং অ্যাডমিনের কাছে পাঠানো হয়েছে!* (সিরিয়াল #' + serialNo + ')\n\n' +
+    '📧 জিমেইল: `' + entry.email + '`\n' +
+    '🔑 পাসওয়ার্ড: `' + entry.password + '`\n' +
+    '💰 নির্ধারিত রেট: *' + formatTk(rate) + ' টাকা*\n' +
+    '⏳ অ্যাডমিন চেক করে Approve করলে আপনার ব্যালেন্সে টাকা যোগ হয়ে যাবে।',
+    { parse_mode: 'Markdown', ...mainKb() }
+  );
+});
+
 bot.hears('📋 মাইক্রো টাস্ক', (ctx) => {
   if (ctx.session) {
     ctx.session.gmailStep = null;
     ctx.session.tempGmail = null;
   }
-  let btns = CATS.map((c, i) => [{ text: c, callback_data: 'u' + (i + 1) }]);
-  return ctx.reply('✨ প্রিমিয়াম টাস্ক ✨\n👇 ক্যাটাগরি বাছো:', { reply_markup: { inline_keyboard: btns } });
+  const rawBtns = CATS.map((c, i) => ({ text: c, callback_data: 'u' + (i + 1) }));
+  return ctx.reply('✨ প্রিমিয়াম টাস্ক ✨\n👇 ক্যাটাগরি বাছো:', {
+    reply_markup: { inline_keyboard: toTwoColumns(rawBtns) }
+  });
 });
 
 bot.hears('💰 ব্যালেন্স', (ctx) => {
@@ -387,10 +647,15 @@ bot.hears('👥 রেফার', async (ctx) => {
 // ===== SUPPORT BUTTON (@EarnKingBD0) =====
 bot.hears('🛠 সাপোর্ট', (ctx) => {
   return ctx.reply(
-    '🛠 সাপোর্ট\n\nযেকোনো সমস্যা বা সাহায্যের জন্য যোগাযোগ করো:\n👉 ' + SUPPORT_USERNAME + '\n\nনিচের বাটনে চাপ দিয়ে সরাসরি মেসেজ পাঠাও অথবা সমস্যাটা লিখে পাঠাও।',
+    '🛠 সাপোর্ট\n\nযেকোনো প্রশ্ন, সমস্যা বা সাহায্যের জন্য যোগাযোগ করো:\n📢 চ্যানেল: ' + FORCE_CHANNEL + '\n👉 সাপোর্ট: ' + SUPPORT_USERNAME + '\n\nনিচের বাটনে চাপ দিয়ে সরাসরি মেসেজ পাঠাও অথবা প্রশ্নটা লিখে পাঠাও।',
     {
       reply_markup: {
-        inline_keyboard: [[{ text: '💬 সাপোর্টে কথা বলুন (' + SUPPORT_USERNAME + ')', url: SUPPORT_URL }]]
+        inline_keyboard: [
+          [
+            { text: '💬 সাপোর্ট (' + SUPPORT_USERNAME + ')', url: SUPPORT_URL },
+            { text: '📢 চ্যানেল (' + FORCE_CHANNEL + ')', url: FORCE_CHANNEL_URL }
+          ]
+        ]
       }
     }
   );
@@ -421,14 +686,26 @@ bot.hears('🎬 অ্যাড দেখুন', (ctx) => {
   });
 });
 
+function buildAdminMainKeyboard() {
+  const catBtns = CATS.map((c, i) => ({ text: c, callback_data: 'a' + (i + 1) }));
+  const rows = toTwoColumns(catBtns);
+  rows.push([
+    { text: '🆕 নিউ জিমেইল লিস্ট', callback_data: 'new_gmail_list' },
+    { text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }
+  ]);
+  rows.push([
+    { text: '🎁 Refer Bonus', callback_data: 'arefer' },
+    { text: '🎬 অ্যাড লিস্ট', callback_data: 'aad' }
+  ]);
+  rows.push([
+    { text: '📊 রিপোর্ট', callback_data: 'arep' }
+  ]);
+  return { inline_keyboard: rows };
+}
+
 bot.command('admin', (ctx) => {
   if (ctx.from.id !== ADMIN_ID) return ctx.reply('❌ তুমি অ্যাডমিন না!');
-  let btns = CATS.map((c, i) => [{ text: c, callback_data: 'a' + (i + 1) }]);
-  btns.push([{ text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }]);
-  btns.push([{ text: '🎁 Refer Bonus', callback_data: 'arefer' }]);
-  btns.push([{ text: '🎬 অ্যাড লিস্ট', callback_data: 'aad' }]);
-  btns.push([{ text: '📊 রিপোর্ট', callback_data: 'arep' }]);
-  return ctx.reply('🛠 অ্যাডমিন প্যানেল\n👇 ক্যাটাগরি বাছো:', { reply_markup: { inline_keyboard: btns } });
+  return ctx.reply('🛠 অ্যাডমিন প্যানেল\n👇 ক্যাটাগরি বাছো:', { reply_markup: buildAdminMainKeyboard() });
 });
 
 bot.command('addad', (ctx) => {
@@ -440,10 +717,52 @@ bot.command('addad', (ctx) => {
   return ctx.reply('✅ অ্যাড যোগ হইছে');
 });
 
-// ===== USER: ক্যাটাগরি বাটন u1-u11 =====
-bot.action(/^u([1-9]|10|11)$/, async (ctx) => {
+// ===== ADMIN: NEW GMAIL CONTROL PANEL =====
+function showNewGmailAdminPanel(ctx, isEdit = false) {
+  const rate = formatTk(settings.newGmailRate || 12);
+  const pendingCount = newGmails.filter(x => x.status === 'pending').length;
+  const text =
+    '🆕 নিউ জিমেইল সেল - অ্যাডমিন কন্ট্রোল\n\n' +
+    '💰 বর্তমান নিউ জিমেইল রেট: ' + rate + ' টাকা\n' +
+    '⏳ পেন্ডিং নিউ জিমেইল: ' + pendingCount + 'টি\n\n' +
+    '👇 নিচ থেকে রেট কমাতে বা বাড়াতে পারেন:';
+
+  const kb = {
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: '➖ 1 Tk', callback_data: 'ng_rate_m1' },
+          { text: '➕ 1 Tk', callback_data: 'ng_rate_p1' }
+        ],
+        [
+          { text: '➖ 5 Tk', callback_data: 'ng_rate_m5' },
+          { text: '➕ 5 Tk', callback_data: 'ng_rate_p5' }
+        ],
+        [
+          { text: '💰 রেট নিজে লিখে সেট', callback_data: 'set_new_gmail_rate' },
+          { text: '📥 নিউ জিমেইল লিস্ট (' + pendingCount + ')', callback_data: 'new_gmail_list' }
+        ],
+        [
+          { text: '🔙 ব্যাক', callback_data: 'aback' }
+        ]
+      ]
+    }
+  };
+
+  if (isEdit) {
+    return ctx.editMessageText(text, kb).catch(() => ctx.reply(text, kb));
+  }
+  return ctx.reply(text, kb);
+}
+
+// ===== USER: ক্যাটাগরি বাটন u1-u12 =====
+bot.action(/^u([1-9]|10|11|12)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let cat = catOf('c' + ctx.match[1]);
+
+  if (cat === '🆕 নিউ জিমেইল সেল') {
+    return openNewGmailCreator(ctx);
+  }
 
   if (cat === '💼 মাইক্রো জব') {
     const mj = settings.microJob;
@@ -463,8 +782,10 @@ bot.action(/^u([1-9]|10|11)$/, async (ctx) => {
       {
         reply_markup: {
           inline_keyboard: [
-            [{ text: '🔗 কাজের লিংক', url: mj.link }],
-            [{ text: '📸 প্রুফ জমা দাও', callback_data: 'mj_submit_proof' }]
+            [
+              { text: '🔗 কাজের লিংক', url: mj.link },
+              { text: '📸 প্রুফ জমা দাও', callback_data: 'mj_submit_proof' }
+            ]
           ]
         }
       }
@@ -494,14 +815,16 @@ bot.action(/^u([1-9]|10|11)$/, async (ctx) => {
     return ctx.reply('✅ তুমি "' + cat + '" ক্যাটাগরির সব কাজ ইতিমধ্যে করে ফেলেছো!\nএকটি কাজ দ্বিতীয়বার করা যাবে না। নতুন কাজের জন্য অপেক্ষা করো।');
   }
 
-  let btns = available.map(x => {
-    const lim = clampLimit(x.limit || MAX_TASK_LIMIT);
+  const rawBtns = available.map(x => {
+    const lim = clampLimit(x.limit !== undefined ? x.limit : MAX_TASK_LIMIT);
     const label = hasLimitSystem(cat)
       ? x.name + ' - ' + formatTk(x.price) + ' টাকা (' + (x.completedCount || 0) + '/' + lim + ')'
       : x.name + ' - ' + formatTk(x.price) + ' টাকা';
-    return [{ text: label, callback_data: 't' + x.id }];
+    return { text: label, callback_data: 't' + x.id };
   });
-  return ctx.reply('📂 ' + cat + '\n👇 টাস্ক বাছো (প্রতিটি কাজ একবারই করা যাবে):', { reply_markup: { inline_keyboard: btns } });
+  return ctx.reply('📂 ' + cat + '\n👇 টাস্ক বাছো (প্রতিটি কাজ একবারই করা যাবে):', {
+    reply_markup: { inline_keyboard: toTwoColumns(rawBtns) }
+  });
 });
 
 bot.action('mj_submit_proof', async (ctx) => {
@@ -534,7 +857,7 @@ bot.action(/^t([0-9]+)$/, async (ctx) => {
     return ctx.reply('⚠️ তুমি এই কাজটি ("' + task.name + '") ইতিমধ্যে করে ফেলেছো!\nএকই কাজ দ্বিতীয়বার করা যাবে না।');
   }
 
-  const lim = clampLimit(task.limit || MAX_TASK_LIMIT);
+  const lim = clampLimit(task.limit !== undefined ? task.limit : MAX_TASK_LIMIT);
 
   if (task.cat === '📢 চ্যানেল জয়েন') {
     return ctx.reply(
@@ -563,8 +886,10 @@ bot.action(/^t([0-9]+)$/, async (ctx) => {
   return ctx.reply('✨ ' + task.cat + ' ✨\n\n📌 ' + task.name + '\n💰 প্রাইজ: ' + formatTk(task.price) + ' টাকা' + limitInfo + '\n\n1️⃣ লিংকে গিয়ে কাজ করো\n2️⃣ স্ক্রিনশট নাও\n3️⃣ প্রুফ জমা দাও\n\n⚠️ নোট: এই কাজটি একবারই করতে পারবে।', {
     reply_markup: {
       inline_keyboard: [
-        [{ text: '🔗 কাজের লিংক', url: task.link }],
-        [{ text: '📸 প্রুফ জমা দাও', callback_data: 'p' + task.id }]
+        [
+          { text: '🔗 কাজের লিংক', url: task.link },
+          { text: '📸 প্রুফ জমা দাও', callback_data: 'p' + task.id }
+        ]
       ]
     }
   });
@@ -609,7 +934,7 @@ bot.action(/^auto_ch_([0-9]+)$/, async (ctx) => {
 
   const limitRes = incrementTaskLimitCount(task.id);
   if (limitRes.deleted) {
-    const rLim = clampLimit(limitRes.task.limit || MAX_TASK_LIMIT);
+    const rLim = clampLimit(limitRes.task.limit !== undefined ? limitRes.task.limit : MAX_TASK_LIMIT);
     try {
       await ctx.telegram.sendMessage(
         ADMIN_ID,
@@ -661,14 +986,26 @@ function showMicroJobAdminPanel(ctx, isEdit = false) {
   const kb = {
     reply_markup: {
       inline_keyboard: [
-        [{ text: '📝 কাজের বিবরণ পরিবর্তন', callback_data: 'mj_edit_desc' }],
-        [{ text: '🔗 কাজের লিংক পরিবর্তন', callback_data: 'mj_edit_link' }],
-        [{ text: '➖ 1 Tk', callback_data: 'mj_rate_m1' }, { text: '➕ 1 Tk', callback_data: 'mj_rate_p1' }],
-        [{ text: '➖ 5 Tk', callback_data: 'mj_rate_m5' }, { text: '➕ 5 Tk', callback_data: 'mj_rate_p5' }],
-        [{ text: '💰 রেট নিজে লিখে সেট করুন', callback_data: 'mj_edit_rate' }],
-        [{ text: '📸 প্রুফ দেখুন (' + pendingCount + ')', callback_data: 'proof_c10' }],
-        [{ text: '🔄 নতুন জব হিসেবে চালু (Reset)', callback_data: 'mj_reset_job' }],
-        [{ text: '🔙 ব্যাক', callback_data: 'aback' }]
+        [
+          { text: '📝 বিবরণ পরিবর্তন', callback_data: 'mj_edit_desc' },
+          { text: '🔗 লিংক পরিবর্তন', callback_data: 'mj_edit_link' }
+        ],
+        [
+          { text: '➖ 1 Tk', callback_data: 'mj_rate_m1' },
+          { text: '➕ 1 Tk', callback_data: 'mj_rate_p1' }
+        ],
+        [
+          { text: '➖ 5 Tk', callback_data: 'mj_rate_m5' },
+          { text: '➕ 5 Tk', callback_data: 'mj_rate_p5' }
+        ],
+        [
+          { text: '💰 রেট নিজে লিখে সেট', callback_data: 'mj_edit_rate' },
+          { text: '📸 প্রুফ (' + pendingCount + ')', callback_data: 'proof_c10' }
+        ],
+        [
+          { text: '🔄 নতুন জব চালু', callback_data: 'mj_reset_job' },
+          { text: '🔙 ব্যাক', callback_data: 'aback' }
+        ]
       ]
     }
   };
@@ -679,10 +1016,14 @@ function showMicroJobAdminPanel(ctx, isEdit = false) {
   return ctx.reply(text, kb);
 }
 
-// ===== ADMIN: ক্যাটাগরি বাটন a1-a11 =====
-bot.action(/^a([1-9]|10|11)$/, async (ctx) => {
+// ===== ADMIN: ক্যাটাগরি বাটন a1-a12 =====
+bot.action(/^a([1-9]|10|11|12)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let cat = catOf('c' + ctx.match[1]);
+
+  if (cat === '🆕 নিউ জিমেইল সেল') {
+    return showNewGmailAdminPanel(ctx, false);
+  }
 
   if (cat === '💼 মাইক্রো জব') {
     return showMicroJobAdminPanel(ctx, false);
@@ -696,9 +1037,13 @@ bot.action(/^a([1-9]|10|11)$/, async (ctx) => {
       {
         reply_markup: {
           inline_keyboard: [
-            [{ text: '💰 জিমেইল রেট সেট করুন', callback_data: 'set_gmail_rate' }],
-            [{ text: '📥 পেন্ডিং জিমেইল লিস্ট (' + pendingCount + ')', callback_data: 'gmail_list' }],
-            [{ text: '🔙 ব্যাক', callback_data: 'aback' }]
+            [
+              { text: '💰 জিমেইল রেট সেট করুন', callback_data: 'set_gmail_rate' },
+              { text: '📥 পেন্ডিং জিমেইল (' + pendingCount + ')', callback_data: 'gmail_list' }
+            ],
+            [
+              { text: '🔙 ব্যাক', callback_data: 'aback' }
+            ]
           ]
         }
       }
@@ -706,10 +1051,10 @@ bot.action(/^a([1-9]|10|11)$/, async (ctx) => {
   }
 
   let list = tasks.filter(x => x.cat === cat);
-  let msg = '📂 ' + cat + ' (মোট ' + list.length + '/' + MAX_TASK_LIMIT + ' লিংক)\n\n';
+  let msg = '📂 ' + cat + ' (মোট ' + list.length + ' লিংক)\n\n';
   if (!list.length) msg += 'এখনো টাস্ক নাই।\n';
   list.forEach((x, idx) => {
-    const lim = clampLimit(x.limit || MAX_TASK_LIMIT);
+    const lim = clampLimit(x.limit !== undefined ? x.limit : MAX_TASK_LIMIT);
     const limStr = hasLimitSystem(cat)
       ? '\n📊 লিমিট: ' + (x.completedCount || 0) + '/' + lim + ' (সর্বোচ্চ ' + MAX_TASK_LIMIT + ')'
       : '';
@@ -718,21 +1063,132 @@ bot.action(/^a([1-9]|10|11)$/, async (ctx) => {
   let code = 'c' + ctx.match[1];
 
   const adminButtons = [
-    [{ text: '➕ নতুন যোগ করো', callback_data: 'add_' + code }],
-    [{ text: '✏️ লিংক চেঞ্জ করো', callback_data: 'lnk_' + code }],
-    [{ text: '💰 টাকা চেঞ্জ করো', callback_data: 'prc_' + code }]
+    [
+      { text: '➕ নতুন যোগ করো', callback_data: 'add_' + code },
+      { text: '✏️ লিংক চেঞ্জ করো', callback_data: 'lnk_' + code }
+    ],
+    [
+      { text: '💰 টাকা চেঞ্জ করো', callback_data: 'prc_' + code }
+    ]
   ];
 
   if (hasLimitSystem(cat)) {
-    adminButtons.push([{ text: '📊 লিমিট চেঞ্জ করো', callback_data: 'lim_' + code }]);
+    adminButtons[1].push({ text: '📊 লিমিট চেঞ্জ করো', callback_data: 'lim_' + code });
   }
 
   if (cat !== '📢 চ্যানেল জয়েন') {
-    adminButtons.push([{ text: '📸 প্রুফ দেখুন', callback_data: 'proof_' + code }]);
+    adminButtons.push([
+      { text: '📸 প্রুফ দেখুন', callback_data: 'proof_' + code },
+      { text: '🔙 ব্যাক', callback_data: 'aback' }
+    ]);
+  } else {
+    adminButtons.push([{ text: '🔙 ব্যাক', callback_data: 'aback' }]);
   }
-  adminButtons.push([{ text: '🔙 ব্যাক', callback_data: 'aback' }]);
 
   return ctx.reply(msg, { reply_markup: { inline_keyboard: adminButtons } });
+});
+
+// ===== ADMIN: NEW GMAIL RATE +/-, CUSTOM & QUEUE LIST & APPROVE/REJECT =====
+bot.action(/^ng_rate_([mp])(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  const sign = ctx.match[1] === 'p' ? 1 : -1;
+  const val = parseInt(ctx.match[2], 10);
+  settings.newGmailRate = Math.max(0, roundMoney(Number(settings.newGmailRate || 0) + sign * val));
+  saveSettings();
+  return showNewGmailAdminPanel(ctx, true);
+});
+
+bot.action('set_new_gmail_rate', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.waitingNewGmailRate = true;
+  return ctx.reply('💰 নিউ জিমেইলের নতুন রেট কত টাকা করবা?\n\nশুধু সংখ্যাটা পাঠাও (যেমন: 15)\nবর্তমান রেট: ' + formatTk(settings.newGmailRate || 12) + ' টাকা');
+});
+
+bot.action('new_gmail_list', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  const list = newGmails
+    .filter(x => x.status === 'pending')
+    .sort((a, b) => (a.serialNo || a.id) - (b.serialNo || b.id));
+  if (!list.length) return ctx.reply('📥 এখন কোনো পেন্ডিং নিউ জিমেইল রিকোয়েস্ট নেই।');
+  await ctx.reply('📥 পেন্ডিং নিউ জিমেইল লিস্ট (' + list.length + 'টি):');
+  for (let g of list.slice(0, 10)) {
+    const sl = g.serialNo || '?';
+    await ctx.telegram.sendMessage(
+      ctx.from.id,
+      '🔢 সিরিয়াল #' + sl + '\n🆕 *নিউ জিমেইল রিকোয়েস্ট*\n\n' +
+      '👤 ইউজার: ' + g.name + ' (`' + g.userId + '`)\n' +
+      '📧 জিমেইল: `' + g.email + '`\n' +
+      '🔑 পাসওয়ার্ড: `' + g.password + '`\n' +
+      '💰 রেট: ' + formatTk(g.rate) + ' টাকা\n' +
+      '🕒 সময়: ' + g.time + '\n🆔 ID: ' + g.id,
+      {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Approve (' + formatTk(g.rate) + ' Tk)', callback_data: 'ngok_' + g.id },
+              { text: '❌ Reject', callback_data: 'ngrj_' + g.id }
+            ]
+          ]
+        }
+      }
+    );
+  }
+});
+
+bot.action(/^ngok_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery('✅ Approve...'); } catch (e) {}
+  const gid = ctx.match[1];
+  const g = newGmails.find(x => String(x.id) === String(gid));
+  if (!g || g.status !== 'pending') {
+    try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+    return;
+  }
+
+  g.status = 'approved';
+  save('new_gmails.json', newGmails);
+
+  const u = ensureUserObj(g.userId, g.name);
+  const reward = roundMoney(g.rate || settings.newGmailRate || 12);
+  u.balance = roundMoney((u.balance || 0) + reward);
+  u.totalEarned = roundMoney((u.totalEarned || 0) + reward);
+  save('users.json', users);
+
+  try {
+    await ctx.telegram.sendMessage(
+      g.userId,
+      '✅ আপনার নিউ জিমেইল কাজটি অ্যাপ্রুভ হয়েছে!\n\n📧 জিমেইল: `' + g.email + '`' +
+      '\n💰 যোগ হয়েছে: ' + formatTk(reward) + ' টাকা' +
+      '\n💰 বর্তমান ব্যালেন্স: ' + formatTk(u.balance) + ' টাকা',
+      { parse_mode: 'Markdown' }
+    );
+  } catch (e) {}
+
+  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+});
+
+bot.action(/^ngrj_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery('❌ Reject...'); } catch (e) {}
+  const gid = ctx.match[1];
+  const g = newGmails.find(x => String(x.id) === String(gid));
+  if (!g || g.status !== 'pending') {
+    try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
+    return;
+  }
+
+  g.status = 'rejected';
+  save('new_gmails.json', newGmails);
+
+  try {
+    await ctx.telegram.sendMessage(
+      g.userId,
+      '❌ আপনার নিউ জিমেইল কাজটি রিজেক্ট হয়েছে!\n\n📧 জিমেইল: `' + g.email + '`',
+      { parse_mode: 'Markdown' }
+    );
+  } catch (e) {}
+
+  try { await ctx.deleteMessage(ctx.callbackQuery.message.message_id); } catch (e) {}
 });
 
 // ===== ADMIN: MICRO JOB ACTIONS =====
@@ -798,7 +1254,10 @@ bot.action('gmail_list', async (ctx) => {
         parse_mode: 'Markdown',
         reply_markup: {
           inline_keyboard: [
-            [{ text: '✅ Approve (' + formatTk(g.rate) + ' Tk)', callback_data: 'gmok_' + g.id }, { text: '❌ Reject', callback_data: 'gmrj_' + g.id }]
+            [
+              { text: '✅ Approve (' + formatTk(g.rate) + ' Tk)', callback_data: 'gmok_' + g.id },
+              { text: '❌ Reject', callback_data: 'gmrj_' + g.id }
+            ]
           ]
         }
       }
@@ -859,7 +1318,7 @@ bot.action(/^gmrj_(\d+)$/, async (ctx) => {
 });
 
 // ===== ADMIN: PROOF QUEUE BY CATEGORY =====
-bot.action(/^proof_(c[1-9]|c10|c11)$/, async (ctx) => {
+bot.action(/^proof_(c[1-9]|c10|c11|c12)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let cat = catOf(ctx.match[1]);
   let list = proofs
@@ -873,7 +1332,10 @@ bot.action(/^proof_(c[1-9]|c10|c11)$/, async (ctx) => {
       caption: '🔢 সিরিয়াল #' + sl + '\n📸 প্রুফ\n\n👤 ' + pr.name + '\n📂 ' + pr.cat + '\n📌 ' + pr.taskName + '\n💰 ' + formatTk(pr.price) + ' টাকা\n🕒 ' + pr.time + '\n🆔 প্রুফ ID: ' + pr.id,
       reply_markup: {
         inline_keyboard: [
-          [{ text: '✅ Approve', callback_data: 'pok_' + pr.id }, { text: '❌ Reject', callback_data: 'prj_' + pr.id }]
+          [
+            { text: '✅ Approve', callback_data: 'pok_' + pr.id },
+            { text: '❌ Reject', callback_data: 'prj_' + pr.id }
+          ]
         ]
       }
     });
@@ -882,35 +1344,30 @@ bot.action(/^proof_(c[1-9]|c10|c11)$/, async (ctx) => {
 
 bot.action('aback', async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
-  let btns = CATS.map((c, i) => [{ text: c, callback_data: 'a' + (i + 1) }]);
-  btns.push([{ text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }]);
-  btns.push([{ text: '🎁 Refer Bonus', callback_data: 'arefer' }]);
-  btns.push([{ text: '🎬 অ্যাড লিস্ট', callback_data: 'aad' }]);
-  btns.push([{ text: '📊 রিপোর্ট', callback_data: 'arep' }]);
-  return ctx.reply('🛠 অ্যাডমিন প্যানেল', { reply_markup: { inline_keyboard: btns } });
+  return ctx.reply('🛠 অ্যাডমিন প্যানেল', { reply_markup: buildAdminMainKeyboard() });
 });
 
-bot.action(/^add_(c[1-9]|c10|c11)$/, async (ctx) => {
+bot.action(/^add_(c[1-9]|c10|c11|c12)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   const cat = catOf(ctx.match[1]);
   ctx.session.admin_add = cat;
   if (hasLimitSystem(cat)) {
     return ctx.reply(
-      '➕ ' + cat + ' এ নতুন যোগ করো\n\nএইভাবে পাঠাও:\nনাম | টাকা | লিংক | লিমিট\n\n• সর্বনিম্ন টাকা: 0.10 (১০ পয়সা)\n• লিমিট: সর্বোচ্চ 100 পর্যন্ত\nযেমন:\nচ্যানেল ১ | 0.10 | https://t.me/mychannel | 100'
+      '➕ ' + cat + ' এ নতুন যোগ করো\n\nএইভাবে পাঠাও:\nনাম | টাকা | লিংক | লিমিট\n\n• সর্বনিম্ন টাকা: 0.10 (১০ পয়সা)\n• লিমিট: 0 থেকে 100000 (এক লক্ষ) পর্যন্ত\nযেমন:\nচ্যানেল ১ | 0.10 | https://t.me/mychannel | 100000'
     );
   }
   return ctx.reply('➕ ' + cat + ' এ নতুন যোগ করো\n\nএইভাবে পাঠাও:\nনাম | টাকা | লিংক');
 });
 
-bot.action(/^lnk_(c[1-9]|c10|c11)$/, async (ctx) => {
+bot.action(/^lnk_(c[1-9]|c10|c11|c12)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   ctx.session.admin_link = catOf(ctx.match[1]);
   return ctx.reply('✏️ লিংক চেঞ্জ করো\nএইভাবে পাঠাও:\nনাম | নতুন লিংক');
 });
 
-bot.action(/^prc_(c[1-9]|c10|c11)$/, async (ctx) => {
+bot.action(/^prc_(c[1-9]|c10|c11|c12)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   const cat = catOf(ctx.match[1]);
@@ -921,11 +1378,11 @@ bot.action(/^prc_(c[1-9]|c10|c11)$/, async (ctx) => {
   return ctx.reply('💰 টাকা চেঞ্জ করো\nএইভাবে পাঠাও:\nনাম | নতুন টাকা');
 });
 
-bot.action(/^lim_(c[1-9]|c10|c11)$/, async (ctx) => {
+bot.action(/^lim_(c[1-9]|c10|c11|c12)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   ctx.session.admin_limit = catOf(ctx.match[1]);
-  return ctx.reply('📊 লিমিট চেঞ্জ করো (সর্বোচ্চ 100 পর্যন্ত)\nএইভাবে পাঠাও:\nনাম | নতুন লিমিট\nযেমন:\nচ্যানেল ১ | 100');
+  return ctx.reply('📊 লিমিট চেঞ্জ করো (0 থেকে 100000 / এক লক্ষ পর্যন্ত)\nএইভাবে পাঠাও:\nনাম | নতুন লিমিট\nযেমন:\nচ্যানেল ১ | 100000');
 });
 
 bot.action('awd', async (ctx) => {
@@ -946,7 +1403,12 @@ bot.action('awd', async (ctx) => {
       {
         parse_mode: 'Markdown',
         reply_markup: {
-          inline_keyboard: [[{ text: '✅ Approve', callback_data: 'wap_' + wid }, { text: '❌ Reject', callback_data: 'wrj_' + wid }]]
+          inline_keyboard: [
+            [
+              { text: '✅ Approve', callback_data: 'wap_' + wid },
+              { text: '❌ Reject', callback_data: 'wrj_' + wid }
+            ]
+          ]
         }
       }
     );
@@ -967,7 +1429,8 @@ bot.action('arep', async (ctx) => {
     '📊 রিপোর্ট\n👥 ইউজার: ' + Object.keys(users).length + ' জন' +
     '\n💰 মোট ব্যালেন্স: ' + formatTk(total) + ' টাকা' +
     '\n📋 টাস্ক: ' + tasks.length + 'টা' +
-    '\n📧 জমা হওয়া জিমেইল: ' + gmails.length + 'টা' +
+    '\n📧 পুরনো জিমেইল: ' + gmails.length + 'টা' +
+    '\n🆕 নিউ জিমেইল: ' + newGmails.length + 'টা' +
     '\n💸 উইথড্র: ' + withdraws.length + 'টা'
   );
 });
@@ -1059,7 +1522,12 @@ bot.on('photo', async (ctx) => {
       await ctx.telegram.sendPhoto(ADMIN_ID, photo, {
         caption: '🔢 সিরিয়াল #' + serialNo + '\n📥 নতুন প্রুফ!\n👤 ' + (ctx.from.first_name || 'User') + ' (' + ctx.from.id + ')\n📂 ' + taskObj.cat + '\n📌 ' + taskObj.name + '\n💰 ' + formatTk(taskObj.price) + ' টাকা\n🆔 প্রুফ ID: ' + pid,
         reply_markup: {
-          inline_keyboard: [[{ text: '✅ Approve', callback_data: 'pok_' + pid }, { text: '❌ Reject', callback_data: 'prj_' + pid }]]
+          inline_keyboard: [
+            [
+              { text: '✅ Approve', callback_data: 'pok_' + pid },
+              { text: '❌ Reject', callback_data: 'prj_' + pid }
+            ]
+          ]
         }
       });
     } catch (e) {
@@ -1077,7 +1545,12 @@ bot.on('photo', async (ctx) => {
     await ctx.telegram.sendPhoto(ADMIN_ID, photo, {
       caption: '🎬 অ্যাড প্রুফ!\n👤 ' + ctx.from.first_name + '\n📌 ' + ad.title + '\n💰 ' + formatTk(ad.reward) + ' টাকা',
       reply_markup: {
-        inline_keyboard: [[{ text: '✅ Approve', callback_data: 'adok_' + ctx.from.id + '_' + formatTk(ad.reward) }, { text: '❌ Reject', callback_data: 'adrej_' + ctx.from.id }]]
+        inline_keyboard: [
+          [
+            { text: '✅ Approve', callback_data: 'adok_' + ctx.from.id + '_' + formatTk(ad.reward) },
+            { text: '❌ Reject', callback_data: 'adrej_' + ctx.from.id }
+          ]
+        ]
       }
     });
     await ctx.reply('✅ অ্যাড প্রুফ জমা হইছে!');
@@ -1196,7 +1669,10 @@ bot.on('text', async (ctx) => {
           parse_mode: 'Markdown',
           reply_markup: {
             inline_keyboard: [
-              [{ text: '✅ Approve (' + formatTk(rate) + ' Tk)', callback_data: 'gmok_' + gid }, { text: '❌ Reject', callback_data: 'gmrj_' + gid }]
+              [
+                { text: '✅ Approve (' + formatTk(rate) + ' Tk)', callback_data: 'gmok_' + gid },
+                { text: '❌ Reject', callback_data: 'gmrj_' + gid }
+              ]
             ]
           }
         }
@@ -1210,6 +1686,16 @@ bot.on('text', async (ctx) => {
       '\n💰 রেট: ' + formatTk(rate) + ' টাকা\n⏳ অ্যাডমিন চেক করে Approve করলে ব্যালেন্সে টাকা যোগ হয়ে যাবে।',
       { parse_mode: 'Markdown', ...mainKb() }
     );
+  }
+
+  if (ctx.session.waitingNewGmailRate) {
+    let val = roundMoney(txt);
+    if (isNaN(val) || val < 0) return ctx.reply('❌ সঠিক সংখ্যা পাঠাও, যেমন: 15');
+    settings.newGmailRate = val;
+    saveSettings();
+    ctx.session.waitingNewGmailRate = false;
+    await ctx.reply('✅ নতুন নিউ জিমেইল রেট সেট হয়েছে: ' + formatTk(settings.newGmailRate) + ' টাকা / পিস');
+    return showNewGmailAdminPanel(ctx, false);
   }
 
   if (ctx.session.waitingGmailRate) {
@@ -1237,12 +1723,6 @@ bot.on('text', async (ctx) => {
       return ctx.reply('❌ এইভাবে পাঠাও:\nনাম | টাকা | লিংক | লিমিট');
     }
 
-    const catTasksCount = tasks.filter(x => x.cat === cat).length;
-    if (hasLimitSystem(cat) && catTasksCount >= MAX_TASK_LIMIT) {
-      ctx.session.admin_add = null;
-      return ctx.reply('❌ "' + cat + '" ক্যাটাগরিতে সর্বোচ্চ ' + MAX_TASK_LIMIT + 'টি লিংক/কাজ রাখা যাবে!');
-    }
-
     let nid = tasks.length ? Math.max(...tasks.map(x => x.id)) + 1 : 1;
     let priceVal = roundMoney(parts[1]);
     if (isNaN(priceVal)) return ctx.reply('❌ সঠিক টাকা পাঠাও।');
@@ -1252,8 +1732,13 @@ bot.on('text', async (ctx) => {
     }
 
     let limitVal = MAX_TASK_LIMIT;
-    if (hasLimitSystem(cat) && parts[3]) {
+    if (hasLimitSystem(cat) && parts[3] !== undefined && String(parts[3]).trim() !== '') {
       limitVal = clampLimit(parts[3]);
+    }
+
+    if (hasLimitSystem(cat) && limitVal <= 0) {
+      ctx.session.admin_add = null;
+      return ctx.reply('⚠️ লিমিট 0 দেওয়া থাকায় কাজটি চালু হয়নি / ডিলিট হিসেবে ধরা হয়েছে।');
     }
 
     const newTask = {
@@ -1270,7 +1755,7 @@ bot.on('text', async (ctx) => {
     save('tasks.json', tasks);
     ctx.session.admin_add = null;
 
-    const limText = hasLimitSystem(cat) ? '\n📊 লিমিট: 0/' + limitVal + ' (সর্বোচ্চ ' + MAX_TASK_LIMIT + ')' : '';
+    const limText = hasLimitSystem(cat) ? '\n📊 লিমিট: 0/' + limitVal + ' (0 থেকে ' + MAX_TASK_LIMIT + ')' : '';
     return ctx.reply('✅ যোগ হইছে!\n📌 ' + newTask.name + '\n💰 ' + formatTk(newTask.price) + ' টাকা\n🔗 ' + newTask.link + limText);
   }
 
@@ -1302,7 +1787,7 @@ bot.on('text', async (ctx) => {
 
   if (ctx.session.admin_limit) {
     let parts = txt.split('|');
-    if (parts.length < 2) return ctx.reply('❌ এইভাবে পাঠাও: নাম | নতুন লিমিট (সর্বোচ্চ 100)');
+    if (parts.length < 2) return ctx.reply('❌ এইভাবে পাঠাও: নাম | নতুন লিমিট (0 থেকে 100000)');
     let task = tasks.find(x => x.name === parts[0].trim());
     if (!task) return ctx.reply('❌ এই নামে টাস্ক পাই নাই!');
     let newLim = clampLimit(parts[1]);
@@ -1311,11 +1796,11 @@ bot.on('text', async (ctx) => {
       tasks = tasks.filter(x => x.id !== task.id);
       save('tasks.json', tasks);
       ctx.session.admin_limit = null;
-      return ctx.reply('✅ নতুন লিমিট ইতিমধ্যে পূর্ণ হয়ে যাওয়ায় "' + task.name + '" অটো ডিলিট হয়ে গেছে!');
+      return ctx.reply('✅ লিমিট ' + newLim + ' সেট করায়/পূর্ণ হয়ে যাওয়ায় "' + task.name + '" অটো ডিলিট হয়ে গেছে!');
     }
     save('tasks.json', tasks);
     ctx.session.admin_limit = null;
-    return ctx.reply('✅ লিমিট চেঞ্জ হইছে!\n📌 ' + task.name + '\n📊 লিমিট: ' + (task.completedCount || 0) + '/' + task.limit + ' (সর্বোচ্চ ' + MAX_TASK_LIMIT + ')');
+    return ctx.reply('✅ লিমিট চেঞ্জ হইছে!\n📌 ' + task.name + '\n📊 লিমিট: ' + (task.completedCount || 0) + '/' + task.limit + ' (0 থেকে ' + MAX_TASK_LIMIT + ')');
   }
 
   if (ctx.session.step === 'wd_num') {
@@ -1364,7 +1849,7 @@ bot.action(/^pok_(\d+)$/, async (ctx) => {
 
   const limitRes = incrementTaskLimitCount(pr.taskId);
   if (limitRes.deleted) {
-    const rLim = clampLimit(limitRes.task.limit || MAX_TASK_LIMIT);
+    const rLim = clampLimit(limitRes.task.limit !== undefined ? limitRes.task.limit : MAX_TASK_LIMIT);
     try {
       await ctx.telegram.sendMessage(
         ADMIN_ID,
@@ -1462,7 +1947,16 @@ bot.action('wd_submit', async (ctx) => {
     await ctx.telegram.sendMessage(
       ADMIN_ID,
       '💸 নতুন উইথড্র!\n\n👤 ' + ctx.from.first_name + '\n📱 ' + method + ': ' + number + '\n💰 তুলছে: ' + formatTk(amt) + ' টাকা\n💸 পাঠাইতে হবে: ' + formatTk(net) + ' টাকা\n🆔 ID: ' + wid,
-      { reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'wap_' + wid }, { text: '❌ Reject', callback_data: 'wrj_' + wid }]] } }
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Approve', callback_data: 'wap_' + wid },
+              { text: '❌ Reject', callback_data: 'wrj_' + wid }
+            ]
+          ]
+        }
+      }
     );
   } catch (e) {}
   return ctx.reply('✅ উইথড্র রিকোয়েস্ট পাঠাই দেওয়া হইছে!\n📱 ' + method + ': ' + number + '\n💰 তুলছো: ' + formatTk(amt) + ' টাকা\n💸 পাবা: ' + formatTk(net) + ' টাকা (১৫% চার্জ কাটা)');
@@ -1480,7 +1974,14 @@ bot.action('wlist', async (ctx) => {
       '💸 উইথড্র রিকোয়েস্ট\n\n👤 ' + w.name + '\n📱 মেথড: ' + (w.method || 'বিকাশ') + '\n📞 নাম্বার: `' + w.number + '`\n💰 তুলছে: ' + formatTk(w.amount) + ' টাকা\n💸 পাঠাইতে হবে: ' + formatTk(w.net) + ' টাকা\n🕒 ' + w.time + '\n🆔 ID: ' + w.id + '\n\n👆 নাম্বারের উপর চাপ দিলেই কপি হবে',
       {
         parse_mode: 'Markdown',
-        reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'wap_' + w.id }, { text: '❌ Reject', callback_data: 'wrj_' + w.id }]] }
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Approve', callback_data: 'wap_' + w.id },
+              { text: '❌ Reject', callback_data: 'wrj_' + w.id }
+            ]
+          ]
+        }
       }
     );
   }
@@ -1538,8 +2039,7 @@ function showReferPanel(ctx) {
           [{ text: '➖ 1', callback_data: 'ref_m1' }, { text: '➕ 1', callback_data: 'ref_p1' }],
           [{ text: '➖ 5', callback_data: 'ref_m5' }, { text: '➕ 5', callback_data: 'ref_p5' }],
           [{ text: '➖ 10', callback_data: 'ref_m10' }, { text: '➕ 10', callback_data: 'ref_p10' }],
-          [{ text: '✏️ নিজে লিখে সেট করো', callback_data: 'ref_custom' }],
-          [{ text: '⬅️ অ্যাডমিন প্যানেল', callback_data: 'admin_back' }]
+          [{ text: '✏️ নিজে লিখে সেট করো', callback_data: 'ref_custom' }, { text: '⬅️ অ্যাডমিন প্যানেল', callback_data: 'admin_back' }]
         ]
       }
     }
@@ -1571,8 +2071,7 @@ bot.action(/^ref_([mp])(\d+)$/, async (ctx) => {
             [{ text: '➖ 1', callback_data: 'ref_m1' }, { text: '➕ 1', callback_data: 'ref_p1' }],
             [{ text: '➖ 5', callback_data: 'ref_m5' }, { text: '➕ 5', callback_data: 'ref_p5' }],
             [{ text: '➖ 10', callback_data: 'ref_m10' }, { text: '➕ 10', callback_data: 'ref_p10' }],
-            [{ text: '✏️ নিজে লিখে সেট করো', callback_data: 'ref_custom' }],
-            [{ text: '⬅️ অ্যাডমিন প্যানেল', callback_data: 'admin_back' }]
+            [{ text: '✏️ নিজে লিখে সেট করো', callback_data: 'ref_custom' }, { text: '⬅️ অ্যাডমিন প্যানেল', callback_data: 'admin_back' }]
           ]
         }
       }
@@ -1622,7 +2121,7 @@ async function showProfile(ctx) {
     '👤 আমার প্রোফাইল\n\n👤 নাম: ' + (ctx.from.first_name || 'User') + '\n🆔 ID: ' + uid +
     '\n\n💰 বর্তমান ব্যালেন্স: ' + formatTk(bal) + ' টাকা\n💸 মোট ইনকাম: ' + formatTk(totalEarn) + ' টাকা\n🏧 মোট উইথড্র: ' + formatTk(totalWd) + ' টাকা\n👥 মোট রেফার: ' + referCount + ' জন' +
     '\n\n🎁 রেফার বোনাস: ' + bonus + ' টাকা / জন\n🔗 রেফার লিংক:\n`' + link + '`\n\n👆 লিংকটা কপি করে বন্ধুকে পাঠাও',
-    mainKb()
+    { parse_mode: 'Markdown', ...mainKb() }
   );
 }
 
