@@ -1,4 +1,4 @@
- const http = require('http');
+const http = require('http');
 http.createServer((req, res) => {
   res.writeHead(200);
   res.end('Bot is running');
@@ -123,39 +123,32 @@ let proofs = load('proofs.json', []);
 let newGmails = load('new_gmails.json', []);
 let jobPostSubmissions = load('job_post_submissions.json', []);
 
-const DEFAULT_JOB_PACKAGES = [
-  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '📢 চ্যানেল জয়েন' },
-  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '📢 চ্যানেল জয়েন' },
-  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '👍 ফেসবুক ফলো' },
-  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '👍 ফেসবুক ফলো' },
-  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '❤️ ফেসবুক লাইক' },
-  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '❤️ ফেসবুক লাইক' },
-  { label: '15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 ফেসবুক কমেন্ট' },
-  { label: '120 টাকার 100 টা', amount: 120, qty: 100, cat: '💬 ফেসবুক কমেন্ট' },
-  { label: '15 টাকার 50 টা', amount: 15, qty: 50, cat: '📺 ইউটিউব ফলো' },
-  { label: '120 টাকার 100 টা', amount: 120, qty: 100, cat: '📺 ইউটিউব ফলো' },
-  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '👍 ইউটিউব লাইক' },
-  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '👍 ইউটিউব লাইক' },
-  { label: '15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 ইউটিউব কমেন্ট' },
-  { label: '120 টাকার 100 টা', amount: 120, qty: 100, cat: '💬 ইউটিউব কমেন্ট' },
-  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '➕ টিকটক ফলো' },
-  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '➕ টিকটক ফলো' },
-  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '❤️ টিকটক লাইক' },
-  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '❤️ টিকটক লাইক' },
-  { label: '15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 টিকটক কমেন্ট' },
-  { label: '120 টাকার 100 টা', amount: 120, qty: 100, cat: '💬 টিকটক কমেন্ট' },
-  { label: '50 টাকার 25 টা', amount: 50, qty: 25, cat: '💼 মাইক্রো জব' },
-  { label: '100 টাকার 50 টা', amount: 100, qty: 50, cat: '💼 মাইক্রো জব' }
-];
+function buildDefaultCategoryPackages() {
+  const map = {};
+  for (const cat of POSTABLE_CATS) {
+    if (cat === '💼 মাইক্রো জব') {
+      map[cat] = [
+        { label: '50 টাকার 25 টা', amount: 50, qty: 25 },
+        { label: '100 টাকার 50 টা', amount: 100, qty: 50 }
+      ];
+    } else {
+      map[cat] = [
+        { label: '10 টাকার 50 টা', amount: 10, qty: 50 },
+        { label: '100 টাকার 100 টা', amount: 100, qty: 100 }
+      ];
+    }
+  }
+  return map;
+}
 
-// ===== SETTINGS: REFER BONUS, NEW GMAIL RATE, BKASH/NAGAD & JOB PACKAGES =====
+// ===== SETTINGS: REFER BONUS, NEW GMAIL RATE, BKASH/NAGAD & PER-CATEGORY PACKAGES =====
 let settings = load('settings.json', {
   referBonus: 5,
   newGmailRate: 12,
   bkashNumber: '01700000000',
   nagadNumber: '01800000000',
   userTaskRewardRate: 0.5,
-  jobPackages: DEFAULT_JOB_PACKAGES,
+  categoryPackages: buildDefaultCategoryPackages(),
   microJob: {
     jobId: 1,
     description: 'নিচের লিংকে গিয়ে নির্দেশনা অনুযায়ী কাজটি সম্পন্ন করুন এবং একটি পরিষ্কার স্ক্রিনশট তুলে প্রুফ জমা দিন।',
@@ -169,9 +162,18 @@ if (typeof settings.newGmailRate !== 'number' || isNaN(settings.newGmailRate)) s
 if (!settings.bkashNumber) settings.bkashNumber = '01700000000';
 if (!settings.nagadNumber) settings.nagadNumber = '01800000000';
 if (typeof settings.userTaskRewardRate !== 'number' || isNaN(settings.userTaskRewardRate)) settings.userTaskRewardRate = 0.5;
-if (!Array.isArray(settings.jobPackages) || !settings.jobPackages.length) {
-  settings.jobPackages = DEFAULT_JOB_PACKAGES;
+
+if (!settings.categoryPackages || typeof settings.categoryPackages !== 'object') {
+  settings.categoryPackages = buildDefaultCategoryPackages();
+} else {
+  const defaults = buildDefaultCategoryPackages();
+  for (const cat of POSTABLE_CATS) {
+    if (!Array.isArray(settings.categoryPackages[cat]) || !settings.categoryPackages[cat].length) {
+      settings.categoryPackages[cat] = defaults[cat];
+    }
+  }
 }
+
 if (!settings.microJob || typeof settings.microJob !== 'object') {
   settings.microJob = {
     jobId: 1,
@@ -187,13 +189,11 @@ function saveSettings() {
 }
 
 function getPackagesForCat(cat) {
-  const matched = settings.jobPackages
-    .map((p, idx) => ({ ...p, _idx: idx }))
-    .filter(p => p.cat === cat);
-  if (matched.length) return matched;
+  const list = settings.categoryPackages && settings.categoryPackages[cat];
+  if (Array.isArray(list) && list.length) return list;
   return [
-    { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat, _idx: -1 },
-    { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat, _idx: -2 }
+    { label: '10 টাকার 50 টা', amount: 10, qty: 50 },
+    { label: '100 টাকার 100 টা', amount: 100, qty: 100 }
   ];
 }
 
@@ -356,7 +356,23 @@ function mainKb() {
   };
 }
 
-// ===== USER: NEW JOB POST (নিউ জিমেইল সেল ও নিউ জব পোস্ট বাদে ইউজার যতগুলা কাজ করতে পারে সব বাটন এখানে) =====
+// ===== FORMAT ADMIN JOB POST CAPTION (উপরে টাকা পাঠানোর স্ক্রিনশট + নিচে কাজের লিংক) =====
+function buildJobPostAdminCaption(sub) {
+  return (
+    '📝 *নতুন জব পোস্ট রিকোয়েস্ট*\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '👤 ইউজার: ' + sub.userName + ' (`' + sub.userId + '`)\n' +
+    '📂 ক্যাটাগরি: *' + sub.cat + '*\n' +
+    '📦 প্যাকেজ: *' + sub.packageLabel + '*\n' +
+    '💰 পাঠানো টাকা: *' + formatTk(sub.amount) + ' টাকা* | সংখ্যা: *' + sub.qty + 'টি*\n' +
+    '🕒 সময়: ' + sub.time + '\n' +
+    '🆔 ID: `' + sub.id + '`\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '🔗 *কাজের লিংক:*\n' + sub.link
+  );
+}
+
+// ===== USER: NEW JOB POST (সব কাজের বাটন) =====
 async function openNewJobPostView(ctx) {
   if (!ctx.session) ctx.session = {};
   ctx.session.jobPostFlow = {
@@ -378,7 +394,7 @@ async function openNewJobPostView(ctx) {
   return ctx.reply(
     '📝 *নিউ জব পোস্ট*\n' +
     '━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '👇 আপনি কোন কাজের পোস্ট করতে চান? সব কাজের বাটন নিচে দেওয়া আছে:',
+    '👇 আপনি কোন কাজের পোস্ট করতে চান? বাটন সিলেক্ট করুন:',
     {
       parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: toTwoColumns(catBtns) }
@@ -386,13 +402,9 @@ async function openNewJobPostView(ctx) {
   );
 }
 
-// ===== ADMIN: NEW JOB POST CONTROL PANEL =====
+// ===== ADMIN: NEW JOB POST MAIN PANEL (ক্যাটাগরি বাটন ধরে আলাদা রেট ফিক্স করার জন্য) =====
 function showNewJobPostAdminPanel(ctx, isEdit = false) {
   const pendingCount = jobPostSubmissions.filter(x => x.status === 'pending').length;
-  let pkgSummary = '';
-  settings.jobPackages.forEach((p, idx) => {
-    pkgSummary += (idx + 1) + '. *' + p.cat + '* — ' + p.label + ' (টাকা: ' + formatTk(p.amount) + ', সংখ্যা: ' + p.qty + ')\n';
-  });
 
   const text =
     '📝 *নিউ জব পোস্ট — অ্যাডমিন কন্ট্রোল*\n' +
@@ -401,13 +413,17 @@ function showNewJobPostAdminPanel(ctx, isEdit = false) {
     '📲 *নগদ নাম্বার:* `' + settings.nagadNumber + '`\n' +
     '🎁 *কাজ করলে ইউজার রেট:* `' + formatTk(settings.userTaskRewardRate) + ' Tk`\n' +
     '⏳ *পেন্ডিং জব পোস্ট:* `' + pendingCount + 'টি`\n\n' +
-    '📦 *প্যাকেজ বাটন লিস্ট (' + settings.jobPackages.length + 'টি):*\n' + pkgSummary +
-    '\n👇 নিচ থেকে প্যাকেজ বাটন যোগ/এডিট বা বিকাশ/নগদ নম্বর সেট করুন:';
+    '👇 যে বাটনের রেট/প্যাকেজ ফিক্স করতে চান, সেই বাটনে চাপ দিন:';
 
-  const pkgEditBtns = settings.jobPackages.map((p, idx) => ({
-    text: '✏️ ' + p.cat + ' (' + p.label + ')',
-    callback_data: 'adm_pkg_edit_' + idx
-  }));
+  const catBtns = POSTABLE_CATS.map((c) => {
+    const catIdx = CATS.indexOf(c) + 1;
+    const pkgs = getPackagesForCat(c);
+    const preview = pkgs.map(p => p.label).join(', ');
+    return {
+      text: c + ' (' + preview + ')',
+      callback_data: 'adm_jp_cat_' + catIdx
+    };
+  });
 
   const rows = [
     [
@@ -415,16 +431,53 @@ function showNewJobPostAdminPanel(ctx, isEdit = false) {
       { text: '📲 নগদ নাম্বার', callback_data: 'adm_set_nagad' }
     ],
     [
-      { text: '➕ নতুন প্যাকেজ বাটন', callback_data: 'adm_pkg_add' },
-      { text: '🗑️ শেষ প্যাকেজ মুছুন', callback_data: 'adm_pkg_del' }
-    ],
-    [
       { text: '📥 পেন্ডিং পোস্ট (' + pendingCount + ')', callback_data: 'adm_jp_list' },
       { text: '🎁 ইউজার রেট (' + formatTk(settings.userTaskRewardRate) + ')', callback_data: 'adm_set_ureward' }
     ],
-    ...toTwoColumns(pkgEditBtns),
+    ...toTwoColumns(catBtns),
     [
       { text: '🔙 ব্যাক', callback_data: 'aback' }
+    ]
+  ];
+
+  if (isEdit) {
+    return ctx.editMessageText(text, { parse_mode: 'Markdown', reply_markup: { inline_keyboard: rows } })
+      .catch(() => ctx.reply(text, { parse_mode: 'Markdown', reply_markup: { inline_keyboard: rows } }));
+  }
+  return ctx.reply(text, { parse_mode: 'Markdown', reply_markup: { inline_keyboard: rows } });
+}
+
+// ===== ADMIN: SPECIFIC CATEGORY PACKAGE PANEL =====
+function showSpecificCategoryPackagePanel(ctx, catIdx, isEdit = false) {
+  const cat = CATS[catIdx - 1];
+  if (!cat || !POSTABLE_CATS.includes(cat)) return;
+
+  const pkgs = getPackagesForCat(cat);
+  let pkgLines = '';
+  pkgs.forEach((p, idx) => {
+    pkgLines += (idx + 1) + '. *' + p.label + '* — টাকা: *' + formatTk(p.amount) + ' Tk*, সংখ্যা: *' + p.qty + 'টি*\n';
+  });
+
+  const text =
+    '⚙️ *' + cat + ' — রেট ও প্যাকেজ সেটিং*\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━\n' +
+    'এই সেটিংস শুধুমাত্র *' + cat + '* বাটনের জন্য প্রযোজ্য হবে।\n\n' +
+    '📦 *বর্তমান প্যাকেজসমূহ:*\n' + pkgLines +
+    '\n👇 নিচ থেকে প্যাকেজ যোগ করুন বা বিদ্যমান প্যাকেজ এডিট/মুছুন:';
+
+  const editBtns = pkgs.map((p, i) => ({
+    text: '✏️ ' + p.label,
+    callback_data: 'adm_cp_edit_' + catIdx + '_' + i
+  }));
+
+  const rows = [
+    [
+      { text: '➕ প্যাকেজ যোগ করুন', callback_data: 'adm_cp_add_' + catIdx },
+      { text: '🗑️ শেষ প্যাকেজ মুছুন', callback_data: 'adm_cp_del_' + catIdx }
+    ],
+    ...toTwoColumns(editBtns),
+    [
+      { text: '🔙 সব ক্যাটাগরি', callback_data: 'adm_jp_panel_back' }
     ]
   ];
 
@@ -851,7 +904,7 @@ bot.action(/^jp_cat_(\d+)$/, async (ctx) => {
   const catPkgs = getPackagesForCat(cat);
   const pkgBtns = catPkgs.map((p, i) => ({
     text: p.label,
-    callback_data: 'jp_pick_' + catIdx + '_' + i
+    callback_data: 'jp_pick_' + (catIdx + 1) + '_' + i
   }));
 
   return ctx.reply(
@@ -865,12 +918,12 @@ bot.action(/^jp_cat_(\d+)$/, async (ctx) => {
   );
 });
 
-// ===== USER PICKS PACKAGE -> THEN BKASH/NAGAD + SCREENSHOT =====
+// ===== USER PICKS PACKAGE -> SHOW BKASH/NAGAD RIGHT BELOW & WAIT SCREENSHOT =====
 bot.action(/^jp_pick_(\d+)_(\d+)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   const catIdx = parseInt(ctx.match[1], 10);
   const pkgIdx = parseInt(ctx.match[2], 10);
-  const cat = CATS[catIdx] || (ctx.session && ctx.session.jobPostFlow && ctx.session.jobPostFlow.cat) || '📢 চ্যানেল জয়েন';
+  const cat = CATS[catIdx - 1] || (ctx.session && ctx.session.jobPostFlow && ctx.session.jobPostFlow.cat) || '📢 চ্যানেল জয়েন';
   const catPkgs = getPackagesForCat(cat);
   const pkg = catPkgs[pkgIdx];
   if (!pkg) return;
@@ -888,15 +941,85 @@ bot.action(/^jp_pick_(\d+)_(\d+)$/, async (ctx) => {
     '✅ ক্যাটাগরি: *' + cat + '*\n' +
     '📦 প্যাকেজ: *' + pkg.label + '*\n' +
     '━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '💗 *বিকাশ নাম্বার (ট্যাপ করে কপি করুন):*\n`' + settings.bkashNumber + '`\n\n' +
-    '📲 *নগদ নাম্বার (ট্যাপ করে কপি করুন):*\n`' + settings.nagadNumber + '`\n' +
+    '💗 *বিকাশ (সেন্ড মানি — ট্যাপ করে কপি করুন):*\n`' + settings.bkashNumber + '`\n\n' +
+    '📲 *নগদ (সেন্ড মানি — ট্যাপ করে কপি করুন):*\n`' + settings.nagadNumber + '`\n' +
     '━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '📸 বিকাশ/নগদ নাম্বারে *' + formatTk(pkg.amount) + ' টাকা* পাঠিয়ে **স্ক্রিনশট** দিন।',
+    '১. উপরের নাম্বারে *' + formatTk(pkg.amount) + ' টাকা* সেন্ড মানি করুন।\n' +
+    '২. পেমেন্টের **স্ক্রিনশট** এখানে পাঠান।\n' +
+    '৩. এরপর আপনার কাজের লিংক (যেমন চ্যানেল/ফেসবুক লিংক) দিন।',
     { parse_mode: 'Markdown' }
   );
 });
 
-// ===== ADMIN: NEW JOB POST CONTROLS & APPROVE/REJECT =====
+// ===== ADMIN: NEW JOB POST CONTROLS & PER-CATEGORY PACKAGES =====
+bot.action('adm_jp_panel_back', async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (ctx.from.id !== ADMIN_ID) return;
+  return showNewJobPostAdminPanel(ctx, true);
+});
+
+bot.action(/^adm_jp_cat_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (ctx.from.id !== ADMIN_ID) return;
+  const catIdx = parseInt(ctx.match[1], 10);
+  return showSpecificCategoryPackagePanel(ctx, catIdx, false);
+});
+
+bot.action(/^adm_cp_add_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (ctx.from.id !== ADMIN_ID) return;
+  const catIdx = parseInt(ctx.match[1], 10);
+  const cat = CATS[catIdx - 1];
+  if (!cat) return;
+
+  if (!ctx.session) ctx.session = {};
+  ctx.session.adminInputMode = 'cp_add_' + catIdx;
+  return ctx.reply(
+    '➕ *' + cat + '* বাটনে নতুন প্যাকেজ যোগ করুন:\n\n' +
+    'এইভাবে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা`\n\n' +
+    'যেমন:\n`100 টাকার 180 টা | 100 | 180`',
+    { parse_mode: 'Markdown' }
+  );
+});
+
+bot.action(/^adm_cp_edit_(\d+)_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (ctx.from.id !== ADMIN_ID) return;
+  const catIdx = parseInt(ctx.match[1], 10);
+  const pkgIdx = parseInt(ctx.match[2], 10);
+  const cat = CATS[catIdx - 1];
+  const pkgs = getPackagesForCat(cat);
+  const p = pkgs[pkgIdx];
+  if (!cat || !p) return;
+
+  if (!ctx.session) ctx.session = {};
+  ctx.session.adminInputMode = 'cp_edit_' + catIdx + '_' + pkgIdx;
+  return ctx.reply(
+    '✏️ *' + cat + '* — প্যাকেজ এডিট করুন (বর্তমান: *' + p.label + '*):\n\n' +
+    'এইভাবে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা`\n\n' +
+    'যেমন:\n`100 টাকার 120 টা | 100 | 120`',
+    { parse_mode: 'Markdown' }
+  );
+});
+
+bot.action(/^adm_cp_del_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (ctx.from.id !== ADMIN_ID) return;
+  const catIdx = parseInt(ctx.match[1], 10);
+  const cat = CATS[catIdx - 1];
+  if (!cat) return;
+
+  const pkgs = getPackagesForCat(cat);
+  if (pkgs.length <= 1) {
+    return ctx.reply('❌ *' + cat + '* বাটনে অন্তত ১টি প্যাকেজ থাকতে হবে।', { parse_mode: 'Markdown' });
+  }
+  pkgs.pop();
+  settings.categoryPackages[cat] = pkgs;
+  saveSettings();
+  await ctx.reply('🗑️ *' + cat + '* থেকে শেষ প্যাকেজটি মুছে ফেলা হয়েছে।', { parse_mode: 'Markdown' });
+  return showSpecificCategoryPackagePanel(ctx, catIdx, false);
+});
+
 bot.action('adm_set_bkash', async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (ctx.from.id !== ADMIN_ID) return;
@@ -921,47 +1044,6 @@ bot.action('adm_set_ureward', async (ctx) => {
   return ctx.reply('🎁 কাজ করলে ইউজার প্রতি কাজে কত টাকা পাবে? সংখ্যা লিখে পাঠান (বর্তমান: `' + formatTk(settings.userTaskRewardRate) + '`)', { parse_mode: 'Markdown' });
 });
 
-bot.action('adm_pkg_add', async (ctx) => {
-  try { await ctx.answerCbQuery(); } catch (e) {}
-  if (ctx.from.id !== ADMIN_ID) return;
-  if (!ctx.session) ctx.session = {};
-  ctx.session.adminInputMode = 'pkg_add';
-  return ctx.reply(
-    '➕ নতুন প্যাকেজ বাটন যোগ করুন:\n\n' +
-    'এইভাবে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা | ক্যাটাগরি`\n\n' +
-    'যেমন:\n`10 টাকার 50 টা | 10 | 50 | 👍 ফেসবুক ফলো`',
-    { parse_mode: 'Markdown' }
-  );
-});
-
-bot.action(/^adm_pkg_edit_(\d+)$/, async (ctx) => {
-  try { await ctx.answerCbQuery(); } catch (e) {}
-  if (ctx.from.id !== ADMIN_ID) return;
-  const idx = parseInt(ctx.match[1], 10);
-  const p = settings.jobPackages[idx];
-  if (!p) return;
-  if (!ctx.session) ctx.session = {};
-  ctx.session.adminInputMode = 'pkg_edit_' + idx;
-  return ctx.reply(
-    '✏️ প্যাকেজ বাটন এডিট করুন (বর্তমান: *' + p.cat + ' — ' + p.label + '*):\n\n' +
-    'এইভাবে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা | ক্যাটাগরি`\n\n' +
-    'যেমন:\n`100 টাকার 100 টা | 100 | 100 | 📢 চ্যানেল জয়েন`',
-    { parse_mode: 'Markdown' }
-  );
-});
-
-bot.action('adm_pkg_del', async (ctx) => {
-  try { await ctx.answerCbQuery(); } catch (e) {}
-  if (ctx.from.id !== ADMIN_ID) return;
-  if (settings.jobPackages.length <= 1) {
-    return ctx.reply('❌ অন্তত ১টি প্যাকেজ বাটন থাকতে হবে।');
-  }
-  settings.jobPackages.pop();
-  saveSettings();
-  await ctx.reply('🗑️ শেষ প্যাকেজ বাটনটি মুছে ফেলা হয়েছে।');
-  return showNewJobPostAdminPanel(ctx, false);
-});
-
 bot.action('adm_jp_list', async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (ctx.from.id !== ADMIN_ID) return;
@@ -969,15 +1051,7 @@ bot.action('adm_jp_list', async (ctx) => {
   if (!list.length) return ctx.reply('📥 এখন কোনো পেন্ডিং নিউ জব পোস্ট রিকোয়েস্ট নেই।');
   for (const sub of list.slice(0, 10)) {
     await ctx.telegram.sendPhoto(ctx.from.id, sub.photo, {
-      caption:
-        '📝 *নতুন জব পোস্ট রিকোয়েস্ট*\n' +
-        '━━━━━━━━━━━━━━━━━━━━━━\n' +
-        '👤 ইউজার: ' + sub.userName + ' (`' + sub.userId + '`)\n' +
-        '📂 ক্যাটাগরি: *' + sub.cat + '*\n' +
-        '📦 প্যাকেজ: *' + sub.packageLabel + '*\n' +
-        '💰 টাকা: *' + formatTk(sub.amount) + ' টাকা* | সংখ্যা: *' + sub.qty + 'টি*\n' +
-        '🔗 কাজের লিংক: `' + sub.link + '`\n' +
-        '🕒 সময়: ' + sub.time + '\n🆔 ID: ' + sub.id,
+      caption: buildJobPostAdminCaption(sub),
       parse_mode: 'Markdown',
       reply_markup: {
         inline_keyboard: [
@@ -1681,15 +1755,14 @@ bot.action(['wd_nagad', 'wd_bkash'], async (ctx) => {
 bot.on('photo', async (ctx) => {
   if (!ctx.session) ctx.session = {};
 
-  // ধাপ ৩: স্ক্রিনশট পাওয়ার পর ইউজারকে কাজের লিংক পাঠাতে বলা হবে
   if (ctx.session.jobPostFlow && ctx.session.jobPostFlow.step === 'wait_payment_screenshot') {
     const photo = ctx.message.photo[ctx.message.photo.length - 1].file_id;
     ctx.session.jobPostFlow.photo = photo;
     ctx.session.jobPostFlow.step = 'wait_job_link';
 
     return ctx.reply(
-      '✅ স্ক্রিনশট গ্রহণ করা হয়েছে!\n\n' +
-      '🔗 **আপনার কাজের লিংকটি পাঠান:**',
+      '✅ পেমেন্ট স্ক্রিনশট গ্রহণ করা হয়েছে!\n\n' +
+      '🔗 এখন আপনার কাজের লিংকটি পাঠান (যেমন চ্যানেল জয়েনের লিংক বা ফেসবুক/ইউটিউব/টিকটক লিংক):',
       { parse_mode: 'Markdown' }
     );
   }
@@ -1818,34 +1891,62 @@ bot.on('text', async (ctx) => {
       await ctx.reply('✅ ইউজার টাস্ক রেট আপডেট হয়েছে: *' + formatTk(val) + ' টাকা*', { parse_mode: 'Markdown' });
       return showNewJobPostAdminPanel(ctx, false);
     }
-    if (mode === 'pkg_add' || mode.startsWith('pkg_edit_')) {
+
+    if (mode.startsWith('cp_add_')) {
+      const catIdx = parseInt(mode.replace('cp_add_', ''), 10);
+      const cat = CATS[catIdx - 1];
+      if (!cat) return;
+
       const parts = txt.split('|').map(s => s.trim());
       if (parts.length < 3) {
-        return ctx.reply('❌ সঠিক ফরম্যাটে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা | ক্যাটাগরি`', { parse_mode: 'Markdown' });
+        return ctx.reply('❌ সঠিক ফরম্যাটে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা`\n\nযেমন:\n`100 টাকার 180 টা | 100 | 180`', { parse_mode: 'Markdown' });
       }
       const label = parts[0];
       const amount = roundMoney(parts[1]);
       const qty = Math.max(1, parseInt(parts[2], 10) || 1);
-      const cat = parts[3] && POSTABLE_CATS.includes(parts[3]) ? parts[3] : '📢 চ্যানেল জয়েন';
       if (!label || isNaN(amount)) {
         return ctx.reply('❌ বাটনের লেখা ও টাকার পরিমাণ সঠিক হতে হবে।');
       }
-      const pkgObj = { label, amount, qty, cat };
-      if (mode === 'pkg_add') {
-        settings.jobPackages.push(pkgObj);
-      } else {
-        const idx = parseInt(mode.replace('pkg_edit_', ''), 10);
-        if (settings.jobPackages[idx]) {
-          settings.jobPackages[idx] = pkgObj;
-        }
-      }
+
+      const pkgs = getPackagesForCat(cat);
+      pkgs.push({ label, amount, qty });
+      settings.categoryPackages[cat] = pkgs;
       saveSettings();
-      await ctx.reply('✅ প্যাকেজ বাটন সেভ হয়েছে: *' + cat + ' — ' + label + '*', { parse_mode: 'Markdown' });
-      return showNewJobPostAdminPanel(ctx, false);
+
+      await ctx.reply('✅ *' + cat + '* বাটনে প্যাকেজ সেভ হয়েছে: *' + label + '*', { parse_mode: 'Markdown' });
+      return showSpecificCategoryPackagePanel(ctx, catIdx, false);
+    }
+
+    if (mode.startsWith('cp_edit_')) {
+      const rest = mode.replace('cp_edit_', '');
+      const [cStr, pStr] = rest.split('_');
+      const catIdx = parseInt(cStr, 10);
+      const pkgIdx = parseInt(pStr, 10);
+      const cat = CATS[catIdx - 1];
+      if (!cat) return;
+
+      const parts = txt.split('|').map(s => s.trim());
+      if (parts.length < 3) {
+        return ctx.reply('❌ সঠিক ফরম্যাটে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা`\n\nযেমন:\n`100 টাকার 120 টা | 100 | 120`', { parse_mode: 'Markdown' });
+      }
+      const label = parts[0];
+      const amount = roundMoney(parts[1]);
+      const qty = Math.max(1, parseInt(parts[2], 10) || 1);
+      if (!label || isNaN(amount)) {
+        return ctx.reply('❌ বাটনের লেখা ও টাকার পরিমাণ সঠিক হতে হবে।');
+      }
+
+      const pkgs = getPackagesForCat(cat);
+      pkgs[pkgIdx] = { label, amount, qty };
+      settings.categoryPackages[cat] = pkgs;
+      saveSettings();
+
+      await ctx.reply('✅ *' + cat + '* বাটনের প্যাকেজ আপডেট হয়েছে: *' + label + '*', { parse_mode: 'Markdown' });
+      return showSpecificCategoryPackagePanel(ctx, catIdx, false);
     }
   }
 
-  // ধাপ ৪: কাজের লিংক পাওয়ার পর অ্যাডমিনের কাছে পাঠানো
+  // কাজের লিংক পাওয়ার পর অ্যাডমিনের কাছে পাঠানো (উপরে টাকা পাঠানোর স্ক্রিনশট + নিচে কাজের লিংক)
   if (ctx.session.jobPostFlow && ctx.session.jobPostFlow.step === 'wait_job_link') {
     if (!txt.startsWith('http://') && !txt.startsWith('https://') && !txt.startsWith('@')) {
       return ctx.reply('❌ সঠিক কাজের লিংক বা @username পাঠান (যেমন: https://t.me/mychannel):');
@@ -1853,7 +1954,7 @@ bot.on('text', async (ctx) => {
 
     const jpf = ctx.session.jobPostFlow;
     const cat = jpf.cat || '📢 চ্যানেল জয়েন';
-    const pkg = jpf.pkg || { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat };
+    const pkg = jpf.pkg || { label: '10 টাকার 50 টা', amount: 10, qty: 50 };
     const subId = Date.now();
     const timeStr = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
 
@@ -1877,15 +1978,7 @@ bot.on('text', async (ctx) => {
 
     try {
       await ctx.telegram.sendPhoto(ADMIN_ID, subObj.photo, {
-        caption:
-          '📝 *নতুন জব পোস্ট রিকোয়েস্ট*\n' +
-          '━━━━━━━━━━━━━━━━━━━━━━\n' +
-          '👤 ইউজার: ' + subObj.userName + ' (`' + subObj.userId + '`)\n' +
-          '📂 ক্যাটাগরি: *' + subObj.cat + '*\n' +
-          '📦 প্যাকেজ: *' + subObj.packageLabel + '*\n' +
-          '💰 টাকা: *' + formatTk(subObj.amount) + ' টাকা* | সংখ্যা: *' + subObj.qty + 'টি*\n' +
-          '🔗 কাজের লিংক: `' + subObj.link + '`\n' +
-          '🕒 সময়: ' + timeStr + '\n🆔 ID: ' + subId,
+        caption: buildJobPostAdminCaption(subObj),
         parse_mode: 'Markdown',
         reply_markup: {
           inline_keyboard: [
