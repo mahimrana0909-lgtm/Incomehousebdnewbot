@@ -1,4 +1,4 @@
-const http = require('http');
+ const http = require('http');
 http.createServer((req, res) => {
   res.writeHead(200);
   res.end('Bot is running');
@@ -65,6 +65,11 @@ const CATS = [
   '🆕 নিউ জিমেইল সেল'
 ];
 
+// ইউজার যেসব কাজ করতে পারে (নিউ জিমেইল সেল ও নিউ জব পোস্ট বাদে সব ক্যাটাগরি)
+const POSTABLE_CATS = CATS.filter(
+  c => c !== '🆕 নিউ জিমেইল সেল' && c !== '📝 নিউ জব পোস্ট'
+);
+
 const LIMIT_EXCLUDED_CATS = ['💼 মাইক্রো জব', '📝 নিউ জব পোস্ট', '🆕 নিউ জিমেইল সেল'];
 const MIN_LIMITED_PRICE = 0.1;  // সর্বনিম্ন ১০ পয়সা (0.10 টাকা)
 const MIN_TASK_LIMIT = 0;       // সর্বনিম্ন লিমিট 0
@@ -119,18 +124,28 @@ let newGmails = load('new_gmails.json', []);
 let jobPostSubmissions = load('job_post_submissions.json', []);
 
 const DEFAULT_JOB_PACKAGES = [
-  { label: '📢 চ্যানেল জয়েন — 10 টাকার 50 টা', amount: 10, qty: 50, cat: '📢 চ্যানেল জয়েন' },
-  { label: '📢 চ্যানেল জয়েন — 100 টাকার 100 টা', amount: 100, qty: 100, cat: '📢 চ্যানেল জয়েন' },
-  { label: '👍 ফেসবুক ফলো — 10 টাকার 50 টা', amount: 10, qty: 50, cat: '👍 ফেসবুক ফলো' },
-  { label: '❤️ ফেসবুক লাইক — 10 টাকার 50 টা', amount: 10, qty: 50, cat: '❤️ ফেসবুক লাইক' },
-  { label: '💬 ফেসবুক কমেন্ট — 15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 ফেসবুক কমেন্ট' },
-  { label: '📺 ইউটিউব ফলো — 15 টাকার 50 টা', amount: 15, qty: 50, cat: '📺 ইউটিউব ফলো' },
-  { label: '👍 ইউটিউব লাইক — 10 টাকার 50 টা', amount: 10, qty: 50, cat: '👍 ইউটিউব লাইক' },
-  { label: '💬 ইউটিউব কমেন্ট — 15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 ইউটিউব কমেন্ট' },
-  { label: '➕ টিকটক ফলো — 10 টাকার 50 টা', amount: 10, qty: 50, cat: '➕ টিকটক ফলো' },
-  { label: '❤️ টিকটক লাইক — 10 টাকার 50 টা', amount: 10, qty: 50, cat: '❤️ টিকটক লাইক' },
-  { label: '💬 টিকটক কমেন্ট — 15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 টিকটক কমেন্ট' },
-  { label: '💼 মাইক্রো জব — 50 টাকার 25 টা', amount: 50, qty: 25, cat: '💼 মাইক্রো জব' }
+  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '📢 চ্যানেল জয়েন' },
+  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '📢 চ্যানেল জয়েন' },
+  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '👍 ফেসবুক ফলো' },
+  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '👍 ফেসবুক ফলো' },
+  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '❤️ ফেসবুক লাইক' },
+  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '❤️ ফেসবুক লাইক' },
+  { label: '15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 ফেসবুক কমেন্ট' },
+  { label: '120 টাকার 100 টা', amount: 120, qty: 100, cat: '💬 ফেসবুক কমেন্ট' },
+  { label: '15 টাকার 50 টা', amount: 15, qty: 50, cat: '📺 ইউটিউব ফলো' },
+  { label: '120 টাকার 100 টা', amount: 120, qty: 100, cat: '📺 ইউটিউব ফলো' },
+  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '👍 ইউটিউব লাইক' },
+  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '👍 ইউটিউব লাইক' },
+  { label: '15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 ইউটিউব কমেন্ট' },
+  { label: '120 টাকার 100 টা', amount: 120, qty: 100, cat: '💬 ইউটিউব কমেন্ট' },
+  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '➕ টিকটক ফলো' },
+  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '➕ টিকটক ফলো' },
+  { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat: '❤️ টিকটক লাইক' },
+  { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat: '❤️ টিকটক লাইক' },
+  { label: '15 টাকার 50 টা', amount: 15, qty: 50, cat: '💬 টিকটক কমেন্ট' },
+  { label: '120 টাকার 100 টা', amount: 120, qty: 100, cat: '💬 টিকটক কমেন্ট' },
+  { label: '50 টাকার 25 টা', amount: 50, qty: 25, cat: '💼 মাইক্রো জব' },
+  { label: '100 টাকার 50 টা', amount: 100, qty: 50, cat: '💼 মাইক্রো জব' }
 ];
 
 // ===== SETTINGS: REFER BONUS, NEW GMAIL RATE, BKASH/NAGAD & JOB PACKAGES =====
@@ -169,6 +184,17 @@ if (!settings.microJob.jobId) settings.microJob.jobId = 1;
 
 function saveSettings() {
   save('settings.json', settings);
+}
+
+function getPackagesForCat(cat) {
+  const matched = settings.jobPackages
+    .map((p, idx) => ({ ...p, _idx: idx }))
+    .filter(p => p.cat === cat);
+  if (matched.length) return matched;
+  return [
+    { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat, _idx: -1 },
+    { label: '100 টাকার 100 টা', amount: 100, qty: 100, cat, _idx: -2 }
+  ];
 }
 
 // ===== SAFE MESSAGE DELETE HELPER =====
@@ -330,28 +356,32 @@ function mainKb() {
   };
 }
 
-// ===== USER: NEW JOB POST (১. সব কাজের প্যাকেজ বাটন -> ২. বিকাশ/নগদ নম্বর + স্ক্রিনশট -> ৩. কাজের লিংক) =====
+// ===== USER: NEW JOB POST (নিউ জিমেইল সেল ও নিউ জব পোস্ট বাদে ইউজার যতগুলা কাজ করতে পারে সব বাটন এখানে) =====
 async function openNewJobPostView(ctx) {
   if (!ctx.session) ctx.session = {};
   ctx.session.jobPostFlow = {
-    step: 'wait_package_select',
+    step: 'wait_cat_select',
+    cat: null,
     pkg: null,
     photo: null,
     link: null
   };
 
-  const pkgBtns = settings.jobPackages.map((p, idx) => ({
-    text: p.label,
-    callback_data: 'jp_pkg_' + idx
-  }));
+  const catBtns = POSTABLE_CATS.map((c) => {
+    const catIdx = CATS.indexOf(c) + 1;
+    return {
+      text: c,
+      callback_data: 'jp_cat_' + catIdx
+    };
+  });
 
   return ctx.reply(
     '📝 *নিউ জব পোস্ট*\n' +
     '━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '👇 আপনি কোন কাজের কত টাকার কয়টা নিতে চান, নিচের বাটন থেকে সিলেক্ট করুন:',
+    '👇 আপনি কোন কাজের পোস্ট করতে চান? সব কাজের বাটন নিচে দেওয়া আছে:',
     {
       parse_mode: 'Markdown',
-      reply_markup: { inline_keyboard: toTwoColumns(pkgBtns) }
+      reply_markup: { inline_keyboard: toTwoColumns(catBtns) }
     }
   );
 }
@@ -361,7 +391,7 @@ function showNewJobPostAdminPanel(ctx, isEdit = false) {
   const pendingCount = jobPostSubmissions.filter(x => x.status === 'pending').length;
   let pkgSummary = '';
   settings.jobPackages.forEach((p, idx) => {
-    pkgSummary += (idx + 1) + '. *' + p.label + '* (টাকা: ' + formatTk(p.amount) + ', সংখ্যা: ' + p.qty + ', ক্যাটাগরি: ' + p.cat + ')\n';
+    pkgSummary += (idx + 1) + '. *' + p.cat + '* — ' + p.label + ' (টাকা: ' + formatTk(p.amount) + ', সংখ্যা: ' + p.qty + ')\n';
   });
 
   const text =
@@ -375,7 +405,7 @@ function showNewJobPostAdminPanel(ctx, isEdit = false) {
     '\n👇 নিচ থেকে প্যাকেজ বাটন যোগ/এডিট বা বিকাশ/নগদ নম্বর সেট করুন:';
 
   const pkgEditBtns = settings.jobPackages.map((p, idx) => ({
-    text: '✏️ ' + p.label,
+    text: '✏️ ' + p.cat + ' (' + p.label + ')',
     callback_data: 'adm_pkg_edit_' + idx
   }));
 
@@ -802,23 +832,61 @@ bot.command('addad', (ctx) => {
   return ctx.reply('✅ অ্যাড যোগ হইছে');
 });
 
-// ===== USER PICKS PACKAGE -> THEN BKASH/NAGAD + SCREENSHOT =====
-bot.action(/^jp_pkg_(\d+)$/, async (ctx) => {
+// ===== USER PICKS CATEGORY IN NEW JOB POST -> SHOW PACKAGES FOR THAT CATEGORY =====
+bot.action(/^jp_cat_(\d+)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
-  const idx = parseInt(ctx.match[1], 10);
-  const pkg = settings.jobPackages[idx];
+  const catIdx = parseInt(ctx.match[1], 10) - 1;
+  const cat = CATS[catIdx];
+  if (!cat || !POSTABLE_CATS.includes(cat)) return;
+
+  if (!ctx.session) ctx.session = {};
+  ctx.session.jobPostFlow = {
+    step: 'wait_package_select',
+    cat: cat,
+    pkg: null,
+    photo: null,
+    link: null
+  };
+
+  const catPkgs = getPackagesForCat(cat);
+  const pkgBtns = catPkgs.map((p, i) => ({
+    text: p.label,
+    callback_data: 'jp_pick_' + catIdx + '_' + i
+  }));
+
+  return ctx.reply(
+    '📝 *নিউ জব পোস্ট — ' + cat + '*\n' +
+    '━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '👇 কত টাকার কয়টা নিতে চান, বাটন সিলেক্ট করুন:',
+    {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: toTwoColumns(pkgBtns) }
+    }
+  );
+});
+
+// ===== USER PICKS PACKAGE -> THEN BKASH/NAGAD + SCREENSHOT =====
+bot.action(/^jp_pick_(\d+)_(\d+)$/, async (ctx) => {
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  const catIdx = parseInt(ctx.match[1], 10);
+  const pkgIdx = parseInt(ctx.match[2], 10);
+  const cat = CATS[catIdx] || (ctx.session && ctx.session.jobPostFlow && ctx.session.jobPostFlow.cat) || '📢 চ্যানেল জয়েন';
+  const catPkgs = getPackagesForCat(cat);
+  const pkg = catPkgs[pkgIdx];
   if (!pkg) return;
 
   if (!ctx.session) ctx.session = {};
   ctx.session.jobPostFlow = {
     step: 'wait_payment_screenshot',
+    cat: cat,
     pkg: pkg,
     photo: null,
     link: null
   };
 
   return ctx.reply(
-    '✅ আপনি সিলেক্ট করেছেন: *' + pkg.label + '*\n' +
+    '✅ ক্যাটাগরি: *' + cat + '*\n' +
+    '📦 প্যাকেজ: *' + pkg.label + '*\n' +
     '━━━━━━━━━━━━━━━━━━━━━━\n' +
     '💗 *বিকাশ নাম্বার (ট্যাপ করে কপি করুন):*\n`' + settings.bkashNumber + '`\n\n' +
     '📲 *নগদ নাম্বার (ট্যাপ করে কপি করুন):*\n`' + settings.nagadNumber + '`\n' +
@@ -860,8 +928,8 @@ bot.action('adm_pkg_add', async (ctx) => {
   ctx.session.adminInputMode = 'pkg_add';
   return ctx.reply(
     '➕ নতুন প্যাকেজ বাটন যোগ করুন:\n\n' +
-    'এইভাবে পাঠান:\n`বাটনের লেখা | টাকা | ফলো/কাজের সংখ্যা | ক্যাটাগরি`\n\n' +
-    'যেমন:\n`10 টাকার 50 টা ফলো | 10 | 50 | 👍 ফেসবুক ফলো`',
+    'এইভাবে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা | ক্যাটাগরি`\n\n' +
+    'যেমন:\n`10 টাকার 50 টা | 10 | 50 | 👍 ফেসবুক ফলো`',
     { parse_mode: 'Markdown' }
   );
 });
@@ -875,9 +943,9 @@ bot.action(/^adm_pkg_edit_(\d+)$/, async (ctx) => {
   if (!ctx.session) ctx.session = {};
   ctx.session.adminInputMode = 'pkg_edit_' + idx;
   return ctx.reply(
-    '✏️ প্যাকেজ বাটন এডিট করুন (বর্তমান: *' + p.label + '*):\n\n' +
-    'এইভাবে পাঠান:\n`বাটনের লেখা | টাকা | ফলো/কাজের সংখ্যা | ক্যাটাগরি`\n\n' +
-    'যেমন:\n`100 টাকার 100 টা ফলো | 100 | 100 | 📢 চ্যানেল জয়েন`',
+    '✏️ প্যাকেজ বাটন এডিট করুন (বর্তমান: *' + p.cat + ' — ' + p.label + '*):\n\n' +
+    'এইভাবে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা | ক্যাটাগরি`\n\n' +
+    'যেমন:\n`100 টাকার 100 টা | 100 | 100 | 📢 চ্যানেল জয়েন`',
     { parse_mode: 'Markdown' }
   );
 });
@@ -905,6 +973,7 @@ bot.action('adm_jp_list', async (ctx) => {
         '📝 *নতুন জব পোস্ট রিকোয়েস্ট*\n' +
         '━━━━━━━━━━━━━━━━━━━━━━\n' +
         '👤 ইউজার: ' + sub.userName + ' (`' + sub.userId + '`)\n' +
+        '📂 ক্যাটাগরি: *' + sub.cat + '*\n' +
         '📦 প্যাকেজ: *' + sub.packageLabel + '*\n' +
         '💰 টাকা: *' + formatTk(sub.amount) + ' টাকা* | সংখ্যা: *' + sub.qty + 'টি*\n' +
         '🔗 কাজের লিংক: `' + sub.link + '`\n' +
@@ -941,7 +1010,7 @@ bot.action(/^jpok_(\d+)$/, async (ctx) => {
   tasks.push({
     id: nid,
     cat: sub.cat || '📢 চ্যানেল জয়েন',
-    name: sub.packageLabel + ' #' + nid,
+    name: sub.cat + ' (' + sub.packageLabel + ') #' + nid,
     price: userReward,
     link: sub.link,
     limit: taskLimit,
@@ -953,6 +1022,7 @@ bot.action(/^jpok_(\d+)$/, async (ctx) => {
     await ctx.telegram.sendMessage(
       sub.userId,
       '✅ আপনার জব পোস্টটি অ্যাপ্রুভ হয়েছে এবং বটে যোগ করা হয়েছে!\n\n' +
+      '📂 ক্যাটাগরি: ' + sub.cat + '\n' +
       '📦 প্যাকেজ: ' + sub.packageLabel + '\n' +
       '🔗 লিংক: ' + sub.link + '\n' +
       '🔢 লিমিট: ' + taskLimit + 'টি'
@@ -978,7 +1048,7 @@ bot.action(/^jprj_(\d+)$/, async (ctx) => {
   try {
     await ctx.telegram.sendMessage(
       sub.userId,
-      '❌ আপনার জব পোস্ট রিকোয়েস্টটি রিজেক্ট করা হয়েছে (ভুল টাকা বা ভুল তথ্য)।\n\n📦 প্যাকেজ: ' + sub.packageLabel + '\n🔗 লিংক: ' + sub.link
+      '❌ আপনার জব পোস্ট রিকোয়েস্টটি রিজেক্ট করা হয়েছে (ভুল টাকা বা ভুল তথ্য)।\n\n📂 ক্যাটাগরি: ' + sub.cat + '\n📦 প্যাকেজ: ' + sub.packageLabel + '\n🔗 লিংক: ' + sub.link
     );
   } catch (e) {}
 
@@ -1611,7 +1681,7 @@ bot.action(['wd_nagad', 'wd_bkash'], async (ctx) => {
 bot.on('photo', async (ctx) => {
   if (!ctx.session) ctx.session = {};
 
-  // ধাপ ২: স্ক্রিনশট পাওয়ার পর ইউজারকে কাজের লিংক পাঠাতে বলা হবে
+  // ধাপ ৩: স্ক্রিনশট পাওয়ার পর ইউজারকে কাজের লিংক পাঠাতে বলা হবে
   if (ctx.session.jobPostFlow && ctx.session.jobPostFlow.step === 'wait_payment_screenshot') {
     const photo = ctx.message.photo[ctx.message.photo.length - 1].file_id;
     ctx.session.jobPostFlow.photo = photo;
@@ -1751,12 +1821,12 @@ bot.on('text', async (ctx) => {
     if (mode === 'pkg_add' || mode.startsWith('pkg_edit_')) {
       const parts = txt.split('|').map(s => s.trim());
       if (parts.length < 3) {
-        return ctx.reply('❌ সঠিক ফরম্যাটে পাঠান:\n`বাটনের লেখা | টাকা | ফলো/কাজের সংখ্যা | ক্যাটাগরি`', { parse_mode: 'Markdown' });
+        return ctx.reply('❌ সঠিক ফরম্যাটে পাঠান:\n`বাটনের লেখা | টাকা | কাজের সংখ্যা | ক্যাটাগরি`', { parse_mode: 'Markdown' });
       }
       const label = parts[0];
       const amount = roundMoney(parts[1]);
       const qty = Math.max(1, parseInt(parts[2], 10) || 1);
-      const cat = parts[3] && CATS.includes(parts[3]) ? parts[3] : '📢 চ্যানেল জয়েন';
+      const cat = parts[3] && POSTABLE_CATS.includes(parts[3]) ? parts[3] : '📢 চ্যানেল জয়েন';
       if (!label || isNaN(amount)) {
         return ctx.reply('❌ বাটনের লেখা ও টাকার পরিমাণ সঠিক হতে হবে।');
       }
@@ -1770,19 +1840,20 @@ bot.on('text', async (ctx) => {
         }
       }
       saveSettings();
-      await ctx.reply('✅ প্যাকেজ বাটন সেভ হয়েছে: *' + label + '*', { parse_mode: 'Markdown' });
+      await ctx.reply('✅ প্যাকেজ বাটন সেভ হয়েছে: *' + cat + ' — ' + label + '*', { parse_mode: 'Markdown' });
       return showNewJobPostAdminPanel(ctx, false);
     }
   }
 
-  // ধাপ ৩: কাজের লিংক পাওয়ার পর অ্যাডমিনের কাছে পাঠানো
+  // ধাপ ৪: কাজের লিংক পাওয়ার পর অ্যাডমিনের কাছে পাঠানো
   if (ctx.session.jobPostFlow && ctx.session.jobPostFlow.step === 'wait_job_link') {
     if (!txt.startsWith('http://') && !txt.startsWith('https://') && !txt.startsWith('@')) {
       return ctx.reply('❌ সঠিক কাজের লিংক বা @username পাঠান (যেমন: https://t.me/mychannel):');
     }
 
     const jpf = ctx.session.jobPostFlow;
-    const pkg = jpf.pkg || { label: 'কাস্টম প্যাকেজ', amount: 0, qty: 10, cat: '📢 চ্যানেল জয়েন' };
+    const cat = jpf.cat || '📢 চ্যানেল জয়েন';
+    const pkg = jpf.pkg || { label: '10 টাকার 50 টা', amount: 10, qty: 50, cat };
     const subId = Date.now();
     const timeStr = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
 
@@ -1793,7 +1864,7 @@ bot.on('text', async (ctx) => {
       packageLabel: pkg.label,
       amount: pkg.amount,
       qty: pkg.qty,
-      cat: pkg.cat,
+      cat: cat,
       link: txt,
       photo: jpf.photo,
       status: 'pending',
@@ -1810,6 +1881,7 @@ bot.on('text', async (ctx) => {
           '📝 *নতুন জব পোস্ট রিকোয়েস্ট*\n' +
           '━━━━━━━━━━━━━━━━━━━━━━\n' +
           '👤 ইউজার: ' + subObj.userName + ' (`' + subObj.userId + '`)\n' +
+          '📂 ক্যাটাগরি: *' + subObj.cat + '*\n' +
           '📦 প্যাকেজ: *' + subObj.packageLabel + '*\n' +
           '💰 টাকা: *' + formatTk(subObj.amount) + ' টাকা* | সংখ্যা: *' + subObj.qty + 'টি*\n' +
           '🔗 কাজের লিংক: `' + subObj.link + '`\n' +
