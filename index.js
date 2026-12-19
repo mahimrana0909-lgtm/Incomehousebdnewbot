@@ -361,6 +361,7 @@ function ensureUserObj(uid, firstName) {
       referCount: 0,
       name: firstName || 'User',
       referredBy: null,
+      verified: false,
       completedTasks: [],
       joinedChannelTasks: []
     };
@@ -537,20 +538,21 @@ async function getBotUsername(ctx) {
 }
 
 function mainKb() {
-  // পরিচ্ছন্ন ২-কলামের মেনু: সব বাটনের টেক্সট আগের মতোই রাখা হয়েছে,
-  // তাই বিদ্যমান bot.hears হ্যান্ডলারগুলো অপরিবর্তিতভাবে কাজ করবে।
   return {
     reply_markup: {
+      // সব ইউজার মেনু একই স্থায়ী নিচের কিবোর্ডে; দুই কলামে সাজানো।
+      // Telegram Reply Keyboard-এ বাটনের আসল background color বট থেকে নির্ধারণ করা যায় না;
+      // তাই রঙিন emoji ব্যবহার করে ভিজ্যুয়াল পার্থক্য রাখা হয়েছে।
       keyboard: [
         [{ text: '📋 মাইক্রো টাস্ক' }, { text: '👤 প্রোফাইল' }],
         [{ text: '💰 ব্যালেন্স' }, { text: '💸 উইথড্র' }],
-        [{ text: '👥 রেফার' }, { text: '🏆 লিডারবোর্ড' }],
-        [{ text: '🎬 অ্যাড দেখুন' }, { text: '🎁 গিফট কোড' }],
-        [{ text: '📱 ফোন ভেরিফাই' }, { text: '🛠 সাপোর্ট' }]
+        [{ text: '👥 রেফার' }, { text: '🎁 গিফট কোড' }],
+        [{ text: '🎬 অ্যাড দেখুন' }, { text: '🏆 লিডারবোর্ড' }],
+        [{ text: '📱 ফোন ভেরিফাই' }, { text: '🛠 সাপোর্ট' }],
       ],
       resize_keyboard: true,
       is_persistent: true,
-      input_field_placeholder: 'নিচের মেনু থেকে একটি অপশন বেছে নিন'
+      input_field_placeholder: 'নিচের মেনু থেকে একটি অপশন বাছুন'
     }
   };
 }
@@ -690,6 +692,7 @@ function showSpecificCategoryPackagePanel(ctx, catIdx, isEdit = false) {
 function getActualReferralCount(uid) {
   const id = String(uid);
   return Object.values(users || {}).filter(u =>
+    !!(u && u.verified === true) &&
     String((u && (u.referredBy || u.refBy || u.referrer)) || '') === id
   ).length;
 }
@@ -877,25 +880,29 @@ async function isJoinedChannel(ctx, userId) {
   return checkMemberInChannel(ctx, FORCE_CHANNEL, userId);
 }
 
-// ENFORCE FORCE JOIN FOR NON-ADMIN PRIVATE TRAFFIC (EXCEPT /start AND check_join)
+// ENFORCE MANDATORY CHANNEL VERIFICATION BEFORE ANY USER FEATURE
 bot.use(async (ctx, next) => {
   try {
     if (ctx.updateType === 'chat_member') return next();
     if (!ctx.from || isAdmin(ctx)) return next();
 
+    const uid = String(ctx.from.id);
     const isStartCmd = ctx.message && ctx.message.text && /^\/start(\s|$)/i.test(ctx.message.text.trim());
     const isCheckJoinCb = ctx.callbackQuery && ctx.callbackQuery.data === 'check_join';
     if (isStartCmd || isCheckJoinCb) return next();
 
-    const uid = String(ctx.from.id);
+    const u = users[uid];
     const joined = await isJoinedChannel(ctx, uid);
-    if (!joined) {
+    if (!joined || !u || u.verified !== true) {
       if (ctx.callbackQuery) {
-        try { await ctx.answerCbQuery('আগে চ্যানেলে জয়েন করুন!', { show_alert: true }); } catch (e) {}
+        try { await ctx.answerCbQuery('আগে ভেরিফিকেশন সম্পন্ন করুন!', { show_alert: true }); } catch (e) {}
       }
       return sendPremiumWelcomeAndJoinPrompt(ctx, ctx.from.first_name);
     }
-  } catch (e) {}
+  } catch (e) {
+    console.log('Mandatory verification middleware error:', e.message);
+    return;
+  }
   return next();
 });
 
@@ -909,7 +916,7 @@ async function sendPremiumWelcomeAndJoinPrompt(ctx, firstName) {
     '📢 *অফিশিয়াল চ্যানেল:* `' + FORCE_CHANNEL + '`\n' +
     '🛠 *অফিশিয়াল সাপোর্ট:* `' + SUPPORT_USERNAME + '`\n' +
     '━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '👇 শুরু করতে নিচের বাটন থেকে চ্যানেলে জয়েন করুন বা সাপোর্টে প্রশ্ন করুন:',
+    '🔒 বটের কোনো কাজ ব্যবহার করার আগে চ্যানেলে জয়েন করে নিচের *যাচাই করুন* বাটনে চাপ দিন। ভেরিফাই না হওয়া পর্যন্ত বটের সব ফিচার বন্ধ থাকবে।\n\n👇 প্রথমে চ্যানেলে জয়েন করুন, তারপর যাচাই করুন:',
     {
       parse_mode: 'Markdown',
       reply_markup: {
@@ -919,7 +926,7 @@ async function sendPremiumWelcomeAndJoinPrompt(ctx, firstName) {
             { text: '💬 সাপোর্ট (' + SUPPORT_USERNAME + ')', url: SUPPORT_URL }
           ],
           [
-            { text: '✅ জয়েন করেছি', callback_data: 'check_join' }
+            { text: '🔐 যাচাই করুন', callback_data: 'check_join' }
           ]
         ]
       }
@@ -934,6 +941,7 @@ async function completeUserStart(ctx, userId, firstName, refId) {
 
   if (isNewUser) {
     ensureUserObj(id, firstName);
+    users[id].verified = true;
 
     if (refId && String(refId) !== id && users[String(refId)]) {
       const rId = String(refId);
@@ -959,10 +967,9 @@ async function completeUserStart(ctx, userId, firstName, refId) {
     save('users.json', users);
   } else {
     ensureUserObj(id, firstName);
-    if (firstName && !users[id].name) {
-      users[id].name = firstName;
-      save('users.json', users);
-    }
+    users[id].verified = true;
+    if (firstName && !users[id].name) users[id].name = firstName;
+    save('users.json', users);
   }
 
   return ctx.reply(
@@ -992,15 +999,14 @@ bot.start(async (ctx) => {
     return completeUserStart(ctx, id, ctx.from.first_name, refId);
   }
 
+  const existing = users[id];
   const joined = await isJoinedChannel(ctx, id);
-  if (!joined) {
-    ctx.session.pendingRefId = refId || null;
+  if (!existing || existing.verified !== true || !joined) {
+    if (refId) ctx.session.pendingRefId = refId;
     return sendPremiumWelcomeAndJoinPrompt(ctx, ctx.from.first_name);
   }
 
-  const finalRef = refId || ctx.session.pendingRefId || null;
-  ctx.session.pendingRefId = null;
-  return completeUserStart(ctx, id, ctx.from.first_name, finalRef);
+  return completeUserStart(ctx, id, ctx.from.first_name, null);
 });
 
 // ===== VERIFY JOIN BUTTON =====
@@ -1012,7 +1018,7 @@ bot.action('check_join', async (ctx) => {
 
   if (!joined) {
     return ctx.reply(
-      '❌ এখনো ' + FORCE_CHANNEL + ' চ্যানেলে জয়েন দেখাচ্ছে না!\nআগে চ্যানেলে জয়েন করে আবার "✅ জয়েন করেছি" বাটনে চাপ দাও।\n\n🛠 কোনো প্রশ্ন থাকলে সাপোর্টে যোগাযোগ করো: ' + SUPPORT_USERNAME,
+      '❌ এখনো ' + FORCE_CHANNEL + ' চ্যানেলে জয়েন দেখাচ্ছে না!\nআগে চ্যানেলে জয়েন করে আবার "🔐 যাচাই করুন" বাটনে চাপ দাও।\n\n🛠 কোনো প্রশ্ন থাকলে সাপোর্টে যোগাযোগ করো: ' + SUPPORT_USERNAME,
       {
         reply_markup: {
           inline_keyboard: [
@@ -1020,7 +1026,7 @@ bot.action('check_join', async (ctx) => {
               { text: '📢 চ্যানেল (' + FORCE_CHANNEL + ')', url: FORCE_CHANNEL_URL },
               { text: '💬 সাপোর্ট (' + SUPPORT_USERNAME + ')', url: SUPPORT_URL }
             ],
-            [{ text: '✅ জয়েন করেছি', callback_data: 'check_join' }]
+            [{ text: '🔐 যাচাই করুন', callback_data: 'check_join' }]
           ]
         }
       }
@@ -1064,15 +1070,14 @@ bot.action('confirm_new_gmail_created', async (ctx) => { try { await ctx.answerC
 
 bot.hears('📋 মাইক্রো টাস্ক', (ctx) => {
   const rawBtns = CATS.map((c, i) => ({ text: c, callback_data: 'u' + (i + 1) }));
-  return ctx.reply('╭━━━━━━━━━━━━━━━━━━╮\n     ✨ 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐄𝐀𝐑𝐍 𝐁𝐃 ✨\n╰━━━━━━━━━━━━━━━━━━╯\n\n📋 *টাস্ক সেন্টার*\nআপনার পছন্দের ক্যাটাগরি নির্বাচন করুন।\n👇 নিচের বাটন থেকে কাজ বেছে নিন:', {
-    parse_mode: 'Markdown',
+  return ctx.reply('✨ প্রিমিয়াম টাস্ক ✨\n👇 ক্যাটাগরি বাছো:', {
     reply_markup: { inline_keyboard: toTwoColumns(rawBtns) }
   });
 });
 
 bot.hears('💰 ব্যালেন্স', (ctx) => {
   let u = ensureUserObj(ctx.from.id, ctx.from.first_name);
-  return ctx.reply('╭━━━━━━━━━━━━━━━━━━╮\n        💰 *আপনার ব্যালেন্স*\n╰━━━━━━━━━━━━━━━━━━╯\n\n💵 *বর্তমান ব্যালেন্স*\n' + formatTk(u.balance || 0) + ' টাকা\n\n✨ কাজ সম্পন্ন করে আয় বাড়ান।', { parse_mode: 'Markdown', ...mainKb() });
+  return ctx.reply('💰 ব্যালেন্স: ' + formatTk(u.balance || 0) + ' টাকা');
 });
 
 bot.hears('👥 রেফার', async (ctx) => {
@@ -1080,13 +1085,13 @@ bot.hears('👥 রেফার', async (ctx) => {
   const bonus = formatTk(settings.referBonus || 0);
   const link = 'https://t.me/' + botUsername + '?start=' + ctx.from.id;
   return ctx.reply(
-    '╭━━━━━━━━━━━━━━━━━━╮\n          👥 *রেফার সেন্টার*\n╰━━━━━━━━━━━━━━━━━━╯\n\n🎁 প্রতি সফল রেফারে বোনাস: *' + bonus + ' টাকা*\n\n🔗 *আপনার ব্যক্তিগত রেফার লিংক:*\n' + link + '\n\n📨 লিংকটি বন্ধুদের সঙ্গে শেয়ার করুন।'
+    '👥 রেফার লিংক:\n' + link + '\n\n🎁 প্রতি রেফারে ' + bonus + ' টাকা'
   );
 });
 
 bot.hears('🛠 সাপোর্ট', (ctx) => {
   return ctx.reply(
-    '╭━━━━━━━━━━━━━━━━━━╮\n          🛠 *সাপোর্ট সেন্টার*\n╰━━━━━━━━━━━━━━━━━━╯\n\nকোনো সমস্যা বা প্রশ্ন থাকলে আমাদের সঙ্গে যোগাযোগ করুন।\n\n📢 *অফিশিয়াল চ্যানেল:* ' + FORCE_CHANNEL + '\n💬 *সাপোর্ট:* ' + SUPPORT_USERNAME + '\n\nনিচের বাটন থেকে প্রয়োজনীয় জায়গায় যান।',
+    '🛠 সাপোর্ট\n\nযেকোনো প্রশ্ন, সমস্যা বা সাহায্যের জন্য যোগাযোগ করো:\n📢 চ্যানেল: ' + FORCE_CHANNEL + '\n👉 সাপোর্ট: ' + SUPPORT_USERNAME + '\n\nনিচের বাটনে চাপ দিয়ে সরাসরি মেসেজ পাঠাও অথবা প্রশ্নটা লিখে পাঠাও।',
     {
       reply_markup: {
         inline_keyboard: [
@@ -1137,7 +1142,8 @@ bot.hears('💸 উইথড্র', (ctx) => {
   }
 
   return ctx.reply(
-    '╭━━━━━━━━━━━━━━━━━━╮\n          💸 *উইথড্র সেন্টার*\n╰━━━━━━━━━━━━━━━━━━╯\n\n💰 বর্তমান ব্যালেন্স: *' + formatTk(bal) + ' টাকা*\n📌 সর্বনিম্ন উইথড্র: *' + formatTk(minWd) + ' টাকা*\n📉 সার্ভিস চার্জ: *' + sample.feePct + '%*\n\n👇 পেমেন্ট মেথড নির্বাচন করুন:',
+    '💸 উইথড্র\n💰 ব্যালেন্স: ' + formatTk(bal) + ' টাকা\n' +
+    '📋 সর্বনিম্ন: ' + formatTk(minWd) + ' টাকা | 📉 চার্জ: ' + sample.feePct + '%\n👇 মেথড বাছো:',
     {
       reply_markup: {
         inline_keyboard: rows
@@ -1151,8 +1157,7 @@ bot.hears('🎬 অ্যাড দেখুন', (ctx) => {
   let ad = ads[0];
   if (!ctx.session) ctx.session = {};
   ctx.session.waitingAd = ad.id;
-  return ctx.reply('╭━━━━━━━━━━━━━━━━━━╮\n           🎬 *স্পনসরড টাস্ক*\n╰━━━━━━━━━━━━━━━━━━╯\n\n📌 কাজ: *' + ad.title + '*\n🎁 পুরস্কার: *' + formatTk(ad.reward) + ' টাকা*\n\n🔗 নিচের বাটনে গিয়ে কাজটি সম্পন্ন করুন, তারপর নির্দেশনা অনুযায়ী স্ক্রিনশট পাঠান।', {
-    parse_mode: 'Markdown',
+  return ctx.reply('🎬 ' + ad.title + '\n💰 পাবা: ' + formatTk(ad.reward) + ' টাকা\n\nলিংকে গিয়ে দেখো, স্ক্রিনশট পাঠাও', {
     reply_markup: { inline_keyboard: [[{ text: '🔗 অ্যাড দেখো', url: ad.link }]] }
   });
 });
@@ -1162,11 +1167,11 @@ function buildAdminMainKeyboard() {
   const rows = toTwoColumns(catBtns);
   rows.push([
     { text: '➕ নতুন টাস্ক তৈরি', callback_data: 'quick_task_add' },
-    { text: '📥 উইথড্র রিকোয়েস্ট', callback_data: 'awd' }
+    { text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }
   ]);
   rows.push([
-    { text: '💳 পেমেন্ট সেটিংস', callback_data: 'adm_wd_settings' },
-    { text: '📢 নোটিশ পাঠান', callback_data: 'adm_broadcast_sms' }
+    { text: '⚙️ উইথড্র সেটিংস', callback_data: 'adm_wd_settings' },
+    { text: '📢 সব ইউজারকে SMS', callback_data: 'adm_broadcast_sms' }
   ]);
   rows.push([
     { text: '🎁 Refer Bonus', callback_data: 'arefer' },
@@ -1194,7 +1199,7 @@ bot.command('adminlogin', async (ctx) => {
 
 bot.command('admin', (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply('🔐 আগে /adminlogin দিয়ে পাসওয়ার্ড যাচাই করুন।');
-  return ctx.reply('╭━━━━━━━━━━━━━━━━━━╮\n       🛠 *অ্যাডমিন কন্ট্রোল*\n╰━━━━━━━━━━━━━━━━━━╯\n\n📂 *ক্যাটাগরি ম্যানেজমেন্ট*\nপ্রথম অংশ থেকে টাস্ক ক্যাটাগরি বাছুন।\n\n⚙️ *অন্যান্য কন্ট্রোল*\nনিচের অংশ থেকে টাস্ক, পেমেন্ট, ইউজার ও বট সেটিংস পরিচালনা করুন।', { parse_mode: 'Markdown', reply_markup: buildAdminMainKeyboard() });
+  return ctx.reply('🛠 অ্যাডমিন প্যানেল\n👇 ক্যাটাগরি বা অপশন বাছো:', { reply_markup: buildAdminMainKeyboard() });
 });
 bot.action('admin_logout', async ctx => {
   if (!isAdmin(ctx)) return;
@@ -3099,10 +3104,9 @@ async function showProfile(ctx) {
   try {
     for (let k in users) {
       let uu = users[k];
-      if (String(uu.referredBy || uu.refBy || uu.referrer || '') === uid) referCount++;
+      if (uu && uu.verified === true && String(uu.referredBy || uu.refBy || uu.referrer || '') === uid) referCount++;
     }
-    if (u.referCount) referCount = Math.max(referCount, u.referCount);
-    if (u.referrals) referCount = Math.max(referCount, u.referrals.length || u.referrals);
+
   } catch (e) {}
 
   let bonus = (typeof settings !== 'undefined' && typeof settings.referBonus === 'number') ? formatTk(settings.referBonus) : '5';
@@ -3110,7 +3114,7 @@ async function showProfile(ctx) {
   let link = 'https://t.me/' + botName + '?start=' + uid;
 
   return ctx.reply(
-    '╭━━━━━━━━━━━━━━━━━━╮\n           👤 *আমার প্রোফাইল*\n╰━━━━━━━━━━━━━━━━━━╯\n\n👤 নাম: ' + (ctx.from.first_name || 'User') + '\n🆔 ID: ' + uid +
+    '👤 আমার প্রোফাইল\n\n👤 নাম: ' + (ctx.from.first_name || 'User') + '\n🆔 ID: ' + uid +
     '\n\n💰 বর্তমান ব্যালেন্স: ' + formatTk(bal) + ' টাকা\n💸 মোট ইনকাম: ' + formatTk(totalEarn) + ' টাকা\n🏧 মোট উইথড্র: ' + formatTk(totalWd) + ' টাকা\n👥 মোট রেফার: ' + referCount + ' জন' +
     '\n\n🎁 রেফার বোনাস: ' + bonus + ' টাকা / জন\n🔗 রেফার লিংক:\n`' + link + '`\n\n👆 লিংকটা কপি করে বন্ধুকে পাঠাও',
     { parse_mode: 'Markdown', ...mainKb() }
@@ -3237,80 +3241,4 @@ bot.action('award_leaders', async ctx => {
     const u = ensureUserObj(winner.uid);
     u.balance = roundMoney((u.balance || 0) + amount);
     u.totalEarned = roundMoney((u.totalEarned || 0) + amount);
-    settings.leaderBonusAwards[awardKey] = { uid: winner.uid, amount, score: winner.score, at: Date.now() };
-    out.push(label + ': ' + winner.uid + ' +' + formatTk(amount));
-  }
-  save('users.json', users); saveSettings();
-  try { await ctx.answerCbQuery('প্রক্রিয়া সম্পন্ন'); } catch (e) {}
-  return ctx.reply(out.length ? '🏆 বোনাসের ফলাফল\n' + out.join('\n') : 'বোনাস দেওয়ার মতো পরিমাণ সেট নেই।');
-});
-bot.action('reset_leader_awards', async ctx => {
-  if (!isAdmin(ctx)) return;
-  settings.leaderBonusAwards = {};
-  saveSettings();
-  try { await ctx.answerCbQuery('নতুন রাউন্ড শুরু হয়েছে'); } catch (e) {}
-  return ctx.reply('♻️ লিডারবোর্ড বোনাসের পুরোনো রেকর্ড রিসেট হয়েছে। এখন নতুন রাউন্ডে একবার বোনাস দেওয়া যাবে।');
-});
-bot.action('user_admin', async ctx => { if(!isAdmin(ctx))return; if(!ctx.session)ctx.session={}; ctx.session.adminInputMode='user_action'; return ctx.reply('ইউজার নিয়ন্ত্রণ: BAN ID অথবা UNBAN ID লিখুন।'); });
-bot.action('bot_text_settings', async ctx => { if(!isAdmin(ctx))return; return ctx.reply('কোনটি পরিবর্তন করবেন?',{reply_markup:{inline_keyboard:[[ {text:'বটের নাম',callback_data:'set_bot_name'}, {text:'স্বাগতম বার্তা',callback_data:'set_welcome'} ]]}}); });
-bot.action('set_bot_name', async ctx => { if(!isAdmin(ctx))return; ctx.session.adminInputMode='bot_name'; return ctx.reply('নতুন বটের প্রদর্শিত নাম লিখুন। এটি বটের মেসেজে দেখাবে; Telegram-এর আসল নাম/username BotFather থেকে বদলাতে হয়।'); });
-bot.action('set_welcome', async ctx => { if(!isAdmin(ctx))return; ctx.session.adminInputMode='welcome_message'; return ctx.reply('নতুন স্বাগতম বার্তা লিখুন।'); });
-// Admin ban/unban and settings input are handled here without changing existing task flows.
-const originalAdminTextModes = true;
-
-function normalizePhoneNumber(raw) {
-  let digits = String(raw || '').replace(/\D/g, '');
-  if (!digits) return '';
-  // Bangladesh local 01XXXXXXXXX and 8801XXXXXXXXX are stored in one canonical form.
-  if (digits.startsWith('00880')) digits = digits.slice(2);
-  if (digits.startsWith('880')) return '+' + digits;
-  if (digits.startsWith('0') && digits.length === 11) return '+880' + digits.slice(1);
-  return '+' + digits;
-}
-function rebuildPhoneIndex() {
-  const rebuilt = {};
-  for (const [uid, user] of Object.entries(users || {})) {
-    if (!user || !user.phone) continue;
-    const normalized = normalizePhoneNumber(user.phone);
-    if (normalized && !rebuilt[normalized]) rebuilt[normalized] = String(uid);
-  }
-  phoneIndex = rebuilt;
-  save('phone-index.json', phoneIndex);
-}
-rebuildPhoneIndex();
-bot.on('contact', async ctx => {
-  const c = ctx.message.contact;
-  const uid = String(ctx.from.id);
-  if (!c || String(c.user_id) !== uid) return ctx.reply('নিরাপত্তার জন্য নিজের Telegram contact share করুন।');
-  const phone = normalizePhoneNumber(c.phone_number);
-  if (!phone || phone.length < 8 || phone.length > 16) return ctx.reply('সঠিক ফোন নম্বর পাওয়া যায়নি।');
-  const owner = phoneIndex[phone];
-  if (owner && String(owner) !== uid) return ctx.reply('❌ এই ফোন নম্বরটি ইতিমধ্যে অন্য অ্যাকাউন্টে যুক্ত আছে।');
-  const u = ensureUserObj(uid, ctx.from.first_name);
-  if (u.phone) {
-    const oldPhone = normalizePhoneNumber(u.phone);
-    if (oldPhone && oldPhone !== phone && String(phoneIndex[oldPhone]) === uid) delete phoneIndex[oldPhone];
-  }
-  phoneIndex[phone] = uid;
-  u.phone = phone;
-  save('phone-index.json', phoneIndex);
-  save('users.json', users);
-  return ctx.reply('✅ ফোন নম্বর ইউনিকভাবে যুক্ত হয়েছে। এটি Telegram contact share যাচাই; SMS OTP নয়।');
-});
-bot.hears('📱 ফোন ভেরিফাই', ctx => ctx.reply('নিজের ফোন নম্বর যুক্ত করুন:',{reply_markup:{keyboard:[[ {text:'📱 নিজের ফোন নম্বর শেয়ার করুন',request_contact:true} ],[{text:'🔙 মেনু'}]],resize_keyboard:true,one_time_keyboard:true}}));
-
-bot.catch((err, ctx) => {
-  console.log('Bot error, but NOT crashing:', err.message);
-  try { if (ctx && ctx.reply) ctx.reply('❌ একটা সমস্যা হইছে, আবার চেষ্টা করো।'); } catch (e) {}
-});
-
-process.on('unhandledRejection', (e) => { console.log('Unhandled, but NOT crashing:', e.message); });
-process.on('uncaughtException', (e) => { console.log('Uncaught, but NOT crashing:', e.message); });
-
-setInterval(checkAllJoinedChannelsForLeaves, CHANNEL_LEAVE_CHECK_MS);
-setInterval(() => { if (Date.now() >= leaderboardNextUpdate) refreshLeaderboardSnapshot(); }, 60 * 1000);
-
-bot.launch({
-  allowedUpdates: ['message', 'callback_query', 'chat_member']
-});
-console.log('Server is running on port ' + PORT);
+    settings.leaderBonusAwards[awardKey] = { uid: winner.uid, amount, score: winner.score, at:
