@@ -1,3 +1,4 @@
+// Required environment: BOT_TOKEN, ADMIN_PASSWORD. Optional: ADMIN_ID.
 const http = require('http');
 const PORT = process.env.PORT || 10000;
 http.createServer((req, res) => {
@@ -26,12 +27,19 @@ const SUPPORT_URL = 'https://t.me/EarnKingBD0';
 const NEW_GMAIL_SESSION_MS = 10 * 60 * 1000; // ১০ মিনিট
 const MIN_CREATE_WAIT_MS = 15 * 1000;       // ক্রিয়েট করার জন্য ন্যূনতম ১৫ সেকেন্ড সময়
 const CHANNEL_LEAVE_CHECK_MS = 3 * 60 * 1000; // প্রতি ৩ মিনিটে চ্যানেল লিভ চেক
-const MIN_APPROVED_GMAILS_FOR_WITHDRAW = 1;  // উইথড্র করতে সর্বনিম্ন ১টি জিমেইল অ্যাপ্রুভ হতে হবে
 
-const ADMIN_ID = 8994879243;
-
+const ADMIN_ID = Number(process.env.ADMIN_ID || 8994879243);
+const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+let adminSessions = load('admin-sessions.json', {});
+function isPasswordAdmin(userId) {
+  const uid = String(userId || '');
+  const expiresAt = Number(adminSessions[uid] || 0);
+  if (!expiresAt) return false;
+  if (expiresAt <= Date.now()) { delete adminSessions[uid]; save('admin-sessions.json', adminSessions); return false; }
+  return true;
+}
 function isAdmin(ctx) {
-  return Boolean(ctx && ctx.from && Number(ctx.from.id) === Number(ADMIN_ID));
+  return Boolean(ctx && ctx.from && (Number(ctx.from.id) === ADMIN_ID || isPasswordAdmin(ctx.from.id)));
 }
 
 async function ensureAdminAction(ctx) {
@@ -44,7 +52,7 @@ async function ensureAdminAction(ctx) {
 
 // ===== CATEGORY ORDER: TOP 3 FIRST, REST BELOW =====
 const CATS = [
-  '🆕 নিউ জিমেইল সেল',
+  '📧 ইমেইল টাস্ক',
   '💼 মাইক্রো জব',
   '📢 চ্যানেল জয়েন',
   '👍 ফেসবুক ফলো',
@@ -59,12 +67,12 @@ const CATS = [
   '📝 নিউ জব পোস্ট'
 ];
 
-// ইউজার যেসব কাজ করতে পারে (নিউ জিমেইল সেল ও নিউ জব পোস্ট বাদে সব ক্যাটাগরি)
+// ইউজার যেসব কাজ করতে পারে (ইমেইল টাস্ক সেল ও নিউ জব পোস্ট বাদে সব ক্যাটাগরি)
 const POSTABLE_CATS = CATS.filter(
-  c => c !== '🆕 নিউ জিমেইল সেল' && c !== '📝 নিউ জব পোস্ট'
+  c => c !== '📧 ইমেইল টাস্ক' && c !== '📝 নিউ জব পোস্ট'
 );
 
-const LIMIT_EXCLUDED_CATS = ['💼 মাইক্রো জব', '📝 নিউ জব পোস্ট', '🆕 নিউ জিমেইল সেল'];
+const LIMIT_EXCLUDED_CATS = ['💼 মাইক্রো জব', '📝 নিউ জব পোস্ট', '📧 ইমেইল টাস্ক'];
 const MIN_LIMITED_PRICE = 0.1;  // সর্বনিম্ন ১০ পয়সা (0.10 টাকা)
 const MIN_TASK_LIMIT = 0;       // সর্বনিম্ন লিমিট 0
 const MAX_TASK_LIMIT = 100000;  // সর্বোচ্চ লিমিট 100,000 (এক লক্ষ)
@@ -116,35 +124,11 @@ let withdraws = load('withdraws.json', []);
 let proofs = load('proofs.json', []);
 let newGmails = load('new_gmails.json', []);
 let jobPostSubmissions = load('job_post_submissions.json', []);
+let giftCodes = load('giftcodes.json', []);
+let phoneIndex = load('phone-index.json', {});
+let bannedUsers = load('banned-users.json', {});
 
-function getApprovedGmailCount(userId) {
-  const uid = String(userId);
-  return newGmails.filter(x => String(x.userId) === uid && x.status === 'approved').length;
-}
-
-function hasRequiredApprovedGmail(userId) {
-  return getApprovedGmailCount(userId) >= MIN_APPROVED_GMAILS_FOR_WITHDRAW;
-}
-
-function replyGmailWithdrawRequirement(ctx) {
-  const approvedCount = getApprovedGmailCount(ctx.from.id);
-  const pendingCount = newGmails.filter(
-    x => String(x.userId) === String(ctx.from.id) && x.status === 'pending'
-  ).length;
-
-  let statusNote = '';
-  if (pendingCount > 0) {
-    statusNote = '\n⏳ আপনার *' + pendingCount + '*টি জিমেইল রিকোয়েস্ট বর্তমানে পেন্ডিং আছে। অ্যাডমিন Approve করলেই উইথড্র করতে পারবেন।';
-  }
-
-  return ctx.reply(
-    '🔒 *উইথড্র করতে হলে সর্বনিম্ন ১টি জিমেইল সেল অ্যাপ্রুভ হতে হবে!*\n\n' +
-    '✅ আপনার অ্যাপ্রুভড জিমেইল: *' + approvedCount + '/' + MIN_APPROVED_GMAILS_FOR_WITHDRAW + '*টি' +
-    statusNote + '\n\n' +
-    '👉 আগে *"🆕 নিউ জিমেইল সেল"* থেকে একটি জিমেইল সাবমিট করে অ্যাডমিন দিয়ে Approve করান, তারপর উইথড্র করতে পারবেন।',
-    { parse_mode: 'Markdown', ...mainKb() }
-  );
-}
+// ইমেইল টাস্কের কোনো লগইন তথ্য/পাসওয়ার্ড সংগ্রহ করা হয় না; উইথড্রও এটির ওপর নির্ভরশীল নয়।
 
 function buildDefaultCategoryPackages() {
   const map = {};
@@ -167,10 +151,17 @@ function buildDefaultCategoryPackages() {
 // ===== SETTINGS =====
 let settings = load('settings.json', {
   referBonus: 5,
+  taskWinnerBonus: 0,
+  referWinnerBonus: 0,
+  botName: 'Premium Earn BD',
+  welcomeMessage: 'স্বাগতম! নিচের মেনু থেকে কাজ বেছে নিন।',
   newGmailRate: 12,
   minWithdraw: 30,
   withdrawFeePercent: 15,
   withdrawEnabled: true,
+  withdrawRequirePhone: false,
+  withdrawRequireReferrals: false,
+  withdrawMinReferrals: 0,
   withdrawMethods: {
     nagad: true,
     bkash: true,
@@ -189,12 +180,20 @@ let settings = load('settings.json', {
 });
 
 if (typeof settings.referBonus !== 'number' || isNaN(settings.referBonus)) settings.referBonus = 5;
+if (typeof settings.taskWinnerBonus !== 'number' || !Number.isFinite(settings.taskWinnerBonus)) settings.taskWinnerBonus = 0;
+if (typeof settings.referWinnerBonus !== 'number' || !Number.isFinite(settings.referWinnerBonus)) settings.referWinnerBonus = 0;
+if (!settings.leaderBonusAwards || typeof settings.leaderBonusAwards !== 'object') settings.leaderBonusAwards = {}; 
+if (!settings.botName) settings.botName = 'Premium Earn BD';
+if (!settings.welcomeMessage) settings.welcomeMessage = 'স্বাগতম! নিচের মেনু থেকে কাজ বেছে নিন।';
 if (typeof settings.newGmailRate !== 'number' || isNaN(settings.newGmailRate)) settings.newGmailRate = 12;
 if (typeof settings.minWithdraw !== 'number' || isNaN(settings.minWithdraw) || settings.minWithdraw < 1) settings.minWithdraw = 30;
 if (typeof settings.withdrawFeePercent !== 'number' || isNaN(settings.withdrawFeePercent) || settings.withdrawFeePercent < 0 || settings.withdrawFeePercent > 99) {
   settings.withdrawFeePercent = 15;
 }
 if (typeof settings.withdrawEnabled !== 'boolean') settings.withdrawEnabled = true;
+if (typeof settings.withdrawRequirePhone !== 'boolean') settings.withdrawRequirePhone = false;
+if (typeof settings.withdrawRequireReferrals !== 'boolean') settings.withdrawRequireReferrals = false;
+if (!Number.isInteger(Number(settings.withdrawMinReferrals)) || Number(settings.withdrawMinReferrals) < 0) settings.withdrawMinReferrals = 0;
 if (!settings.withdrawMethods || typeof settings.withdrawMethods !== 'object') {
   settings.withdrawMethods = { nagad: true, bkash: true, recharge: true };
 } else {
@@ -545,7 +544,9 @@ function mainKb() {
         [{ text: '📋 মাইক্রো টাস্ক' }, { text: '👤 প্রোফাইল' }],
         [{ text: '👥 রেফার' }, { text: '🛠 সাপোর্ট' }],
         [{ text: '💰 ব্যালেন্স' }, { text: '💸 উইথড্র' }],
-        [{ text: '🎬 অ্যাড দেখুন' }, { text: '🆕 নিউ জিমেইল সেল' }]
+        [{ text: '🎬 অ্যাড দেখুন' }, { text: '📧 ইমেইল টাস্ক' }],
+        [{ text: '🏆 লিডারবোর্ড' }, { text: '🎁 গিফট কোড' }],
+        [{ text: '📱 ফোন ভেরিফাই' }]
       ],
       resize_keyboard: true
     }
@@ -684,6 +685,26 @@ function showSpecificCategoryPackagePanel(ctx, catIdx, isEdit = false) {
   return ctx.reply(text, { parse_mode: 'Markdown', reply_markup: { inline_keyboard: rows } });
 }
 
+function getActualReferralCount(uid) {
+  const id = String(uid);
+  return Object.values(users || {}).filter(u =>
+    String((u && (u.referredBy || u.refBy || u.referrer)) || '') === id
+  ).length;
+}
+
+function getWithdrawRequirementMessage(uid, user) {
+  const parts = [];
+  if (settings.withdrawRequirePhone && !(user && user.phone)) {
+    parts.push('📱 আগে নিজের ফোন নম্বর যুক্ত করুন।');
+  }
+  const actualRefs = getActualReferralCount(uid);
+  if (settings.withdrawRequireReferrals && actualRefs < Number(settings.withdrawMinReferrals || 0)) {
+    parts.push('👥 উইথড্র করতে কমপক্ষে ' + Number(settings.withdrawMinReferrals || 0) +
+      ' জন রেফার লাগবে। আপনার আছে ' + actualRefs + ' জন।');
+  }
+  return parts.join('\\n');
+}
+
 // ===== ADMIN: WITHDRAW SETTINGS PANEL (ON/OFF + METHODS + MIN + FEE) =====
 function showWithdrawSettingsPanel(ctx, isEdit = false) {
   const minWd = formatTk(settings.minWithdraw);
@@ -698,7 +719,6 @@ function showWithdrawSettingsPanel(ctx, isEdit = false) {
     '⚙️ *উইথড্র সেটিংস — অ্যাডমিন কন্ট্রোল*\n' +
     '━━━━━━━━━━━━━━━━━━━━━━\n' +
     '🎛 *উইথড্র সিস্টেম:* *' + wdStatusText + '*\n' +
-    '📧 *শর্ত:* অন্তত *' + MIN_APPROVED_GMAILS_FOR_WITHDRAW + '*টি নিউ জিমেইল অ্যাপ্রুভ হতে হবে\n' +
     '📲 *নগদ:* ' + (nagadOn ? '✅ চালু' : '❌ বন্ধ') +
     ' | 💗 *বিকাশ:* ' + (bkashOn ? '✅ চালু' : '❌ বন্ধ') +
     ' | 📱 *রিচার্জ:* ' + (rechargeOn ? '✅ চালু' : '❌ বন্ধ') + '\n' +
@@ -778,6 +798,28 @@ function showSingleMethodOnlyPanel(ctx, isEdit = false) {
   return ctx.reply(text, { parse_mode: 'Markdown', reply_markup: { inline_keyboard: rows } });
 }
 
+bot.action('adm_wd_phone_toggle', async ctx => {
+  if (!(await ensureAdminAction(ctx))) return;
+  settings.withdrawRequirePhone = !settings.withdrawRequirePhone;
+  saveSettings();
+  try { await ctx.answerCbQuery('ফোন শর্ত আপডেট হয়েছে'); } catch (e) {}
+  return showWithdrawSettingsPanel(ctx, false);
+});
+bot.action('adm_wd_ref_toggle', async ctx => {
+  if (!(await ensureAdminAction(ctx))) return;
+  settings.withdrawRequireReferrals = !settings.withdrawRequireReferrals;
+  saveSettings();
+  try { await ctx.answerCbQuery('রেফার শর্ত আপডেট হয়েছে'); } catch (e) {}
+  return showWithdrawSettingsPanel(ctx, false);
+});
+bot.action('adm_wd_ref_min', async ctx => {
+  if (!(await ensureAdminAction(ctx))) return;
+  if (!ctx.session) ctx.session = {};
+  ctx.session.adminInputMode = 'withdraw_min_referrals';
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  return ctx.reply('উইথড্র করতে ন্যূনতম কতজন রেফার লাগবে? শুধু পূর্ণ সংখ্যা লিখুন।');
+});
+
 // ===== PROFILE TOP FIX =====
 bot.use(async (ctx, next) => {
   try {
@@ -796,6 +838,15 @@ bot.use(async (ctx, next) => {
 });
 
 bot.use(session());
+
+bot.use(async (ctx, next) => {
+  if (ctx.from && bannedUsers[String(ctx.from.id)] && !isAdmin(ctx)) {
+    if (ctx.callbackQuery) { try { await ctx.answerCbQuery('আপনার অ্যাকাউন্টটি বন্ধ করা হয়েছে।', { show_alert: true }); } catch (e) {} }
+    else if (ctx.chat) await ctx.reply('⛔ আপনার অ্যাকাউন্টটি অ্যাডমিন দ্বারা বন্ধ করা হয়েছে।');
+    return;
+  }
+  return next();
+});
 
 // GROUP BLOCK - গ্রুপে বট কাজ করবে না, শুধু প্রাইভেটে (chat_member ইভেন্ট বাদে)
 bot.use(async (ctx, next) => {
@@ -913,7 +964,7 @@ async function completeUserStart(ctx, userId, firstName, refId) {
   }
 
   return ctx.reply(
-    '👑 *স্বাগতম Income House BD তে!*\n' +
+    '👑 *' + (settings.botName || 'Premium Earn BD') + '*\n' + (settings.welcomeMessage || 'স্বাগতম! নিচের মেনু থেকে কাজ বেছে নিন।') + '\n' +
     '💰 বর্তমান ব্যালেন্স: *' + formatTk(users[id].balance || 0) + ' Tk*\n' +
     '📢 চ্যানেল: `' + FORCE_CHANNEL + '` | 🛠 সাপোর্ট: `' + SUPPORT_USERNAME + '`\n\n' +
     '👇 নিচ থেকে বাছো:',
@@ -981,69 +1032,14 @@ bot.action('check_join', async (ctx) => {
 });
 
 // ===== OPEN NEW GMAIL CREATOR FLOW (@gmail.com বাদে ইউজারনেম কপি) =====
-async function openNewGmailCreator(ctx, forceNew = false) {
-  if (!ctx.session) ctx.session = {};
-
-  const now = Date.now();
-  const rate = formatTk(settings.newGmailRate || 12);
-  let draft = ctx.session.generatedNewGmail;
-
-  if (draft && draft.createdAt && (now - draft.createdAt > NEW_GMAIL_SESSION_MS)) {
-    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, draft.messageId);
-    ctx.session.generatedNewGmail = null;
-    draft = null;
-    await ctx.reply('⏰ ১০ মিনিট সময় শেষ হয়ে যাওয়ায় আগের জিমেইল সেশনটি মুছে ফেলা হয়েছে। নতুন জিমেইল তৈরি করা হচ্ছে...');
-  }
-
-  if (forceNew && draft && draft.messageId) {
-    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, draft.messageId);
-  }
-
-  if (!draft || forceNew) {
-    const creds = generateNewGmailCredentials(ctx.from.first_name, ctx.from.id);
-    draft = {
-      name: ctx.from.first_name || 'User',
-      localPart: creds.localPart,
-      email: creds.email,
-      password: creds.password,
-      createdAt: now,
-      expiresAt: now + NEW_GMAIL_SESSION_MS,
-      messageId: null
-    };
-  }
-
-  const copyablePart = draft.localPart || String(draft.email || '').split('@')[0];
-
-  const sentMsg = await ctx.reply(
-    '🆕 *নিউ জিমেইল সেল*\n\n' +
-    '👤 নাম: *' + draft.name + '*\n' +
-    '📧 ইউজারনেম (ট্যাপ করে কপি করুন): `' + copyablePart + '`@gmail.com\n' +
-    '🔑 পাসওয়ার্ড: `' + draft.password + '`\n' +
-    '💰 রেট: *' + rate + ' টাকা*\n' +
-    '⏳ সময়: *১০ মিনিট*\n\n' +
-    'উপরের ইউজারনেম (`@gmail.com` বাদে) ও পাসওয়ার্ড দিয়ে জিমেইল খুলে নিচে *"আমি ক্রিয়েট করছি"* বাটনে চাপ দিন।',
-    {
-      parse_mode: 'Markdown',
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: '✅ আমি ক্রিয়েট করছি', callback_data: 'confirm_new_gmail_created' },
-            { text: '🔄 পরিবর্তন করুন', callback_data: 'regen_new_gmail' }
-          ],
-          [
-            { text: '❌ বাতিল করুন', callback_data: 'cancel_new_gmail' }
-          ]
-        ]
-      }
-    }
+async function openNewGmailCreator(ctx) {
+  return ctx.reply(
+    '📧 *ইমেইল টাস্ক*\n\nঅ্যাডমিনের দেওয়া বৈধ ইমেইল-সম্পর্কিত নির্দেশনা থাকলে সেটি অনুসরণ করে শুধু কাজের প্রুফ জমা দিন।\n\n⚠️ কোনো ইমেইল পাসওয়ার্ড, OTP বা ব্যক্তিগত লগইন তথ্য এখানে পাঠাবেন না।',
+    { parse_mode: 'Markdown', ...mainKb() }
   );
-
-  draft.messageId = sentMsg.message_id;
-  ctx.session.generatedNewGmail = draft;
-  return sentMsg;
 }
 
-bot.hears('🆕 নিউ জিমেইল সেল', (ctx) => openNewGmailCreator(ctx, false));
+bot.hears('📧 ইমেইল টাস্ক', (ctx) => openNewGmailCreator(ctx, false));
 
 bot.action('regen_new_gmail', async (ctx) => {
   try { await ctx.answerCbQuery('পরিবর্তন হচ্ছে...'); } catch (e) {}
@@ -1059,90 +1055,10 @@ bot.action('cancel_new_gmail', async (ctx) => {
     (draft && draft.messageId) || (ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id)
   );
   if (ctx.session) ctx.session.generatedNewGmail = null;
-  return ctx.reply('❌ নিউ জিমেইল সেল বাতিল করা হয়েছে।', mainKb());
+  return ctx.reply('❌ ইমেইল টাস্ক সেল বাতিল করা হয়েছে।', mainKb());
 });
 
-bot.action('confirm_new_gmail_created', async (ctx) => {
-  try { await ctx.answerCbQuery('যাচাই করা হচ্ছে...'); } catch (e) {}
-  if (!ctx.session) ctx.session = {};
-  const draft = ctx.session.generatedNewGmail;
-  const now = Date.now();
-
-  if (!draft || !draft.email || !draft.password) {
-    return ctx.reply('❌ আগে "🆕 নিউ জিমেইল সেল" থেকে ইউজারনেম ও পাসওয়ার্ড নিন।', mainKb());
-  }
-
-  if (draft.createdAt && (now - draft.createdAt > NEW_GMAIL_SESSION_MS)) {
-    await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, draft.messageId);
-    ctx.session.generatedNewGmail = null;
-    return ctx.reply('⏰ ১০ মিনিট সময় পার হয়ে গেছে! আবার "🆕 নিউ জিমেইল সেল" চাপ দিয়ে নতুন করে শুরু করুন।', mainKb());
-  }
-
-  if (draft.createdAt && (now - draft.createdAt < MIN_CREATE_WAIT_MS)) {
-    const remSec = Math.ceil((MIN_CREATE_WAIT_MS - (now - draft.createdAt)) / 1000);
-    return ctx.reply('⚠️ আপনি এখনো জিমেইল ক্রিয়েট করার মতো সময় নেননি! কমপক্ষে ' + remSec + ' সেকেন্ড পরে ক্রিয়েট করে চাপ দিন।');
-  }
-
-  const copyablePart = draft.localPart || String(draft.email).split('@')[0];
-  const fullEmail = `${copyablePart}@gmail.com`;
-  const rate = roundMoney(settings.newGmailRate || 12);
-  const gid = Date.now();
-  const serialNo = getNextNewGmailSerial();
-  const timeStr = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
-
-  const entry = {
-    serialNo: serialNo,
-    id: gid,
-    userId: ctx.from.id,
-    name: ctx.from.first_name || 'User',
-    localPart: copyablePart,
-    email: fullEmail,
-    password: draft.password,
-    rate: rate,
-    status: 'pending',
-    time: timeStr
-  };
-
-  newGmails.push(entry);
-  save('new_gmails.json', newGmails);
-
-  await safeDeleteMessage(
-    ctx,
-    ctx.chat && ctx.chat.id,
-    draft.messageId || (ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id)
-  );
-  ctx.session.generatedNewGmail = null;
-
-  try {
-    await ctx.telegram.sendMessage(
-      ADMIN_ID,
-      '🔢 সিরিয়াল #' + serialNo + '\n🆕 *নতুন জিমেইল রিকোয়েস্ট*\n\n' +
-      '👤 নাম: ' + entry.name + ' (`' + entry.userId + '`)\n' +
-      '📧 ইউজারনেম: `' + copyablePart + '`@gmail.com\n' +
-      '🔑 পাসওয়ার্ড: `' + entry.password + '`\n' +
-      '💰 রেট: *' + formatTk(rate) + ' টাকা*\n' +
-      '🕒 সময়: ' + timeStr + '\n🆔 ID: ' + gid,
-      {
-        parse_mode: 'Markdown',
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: '✅ Approve (' + formatTk(rate) + ' Tk)', callback_data: 'ngok_' + gid },
-              { text: '❌ Reject', callback_data: 'ngrj_' + gid }
-            ]
-          ]
-        }
-      }
-    );
-  } catch (e) {
-    console.log('Admin new gmail notify error:', e.message);
-  }
-
-  return ctx.reply(
-    '✅ আপনার জিমেইল রিকোয়েস্ট অ্যাডমিনের কাছে পাঠানো হয়েছে! (সিরিয়াল #' + serialNo + ')\n⏳ অ্যাডমিন Approve করলে ব্যালেন্সে টাকা যোগ হবে।',
-    mainKb()
-  );
-});
+bot.action('confirm_new_gmail_created', async (ctx) => { try { await ctx.answerCbQuery('এই পুরোনো ফ্লো বন্ধ আছে।', { show_alert: true }); } catch (e) {} return ctx.reply('📧 ইমেইল টাস্কে কোনো পাসওয়ার্ড বা লগইন তথ্য সংগ্রহ করা হয় না।', mainKb()); });
 
 bot.hears('📋 মাইক্রো টাস্ক', (ctx) => {
   const rawBtns = CATS.map((c, i) => ({ text: c, callback_data: 'u' + (i + 1) }));
@@ -1186,9 +1102,6 @@ bot.hears('💸 উইথড্র', (ctx) => {
     return ctx.reply('⛔ বর্তমানে উইথড্র অপশন সাময়িকভাবে বন্ধ আছে। পরে আবার চেষ্টা করুন।');
   }
 
-  if (!hasRequiredApprovedGmail(ctx.from.id)) {
-    return replyGmailWithdrawRequirement(ctx);
-  }
 
   const activeMethodBtns = [];
   if (isMethodEnabled('nagad')) {
@@ -1245,7 +1158,7 @@ function buildAdminMainKeyboard() {
   const catBtns = CATS.map((c, i) => ({ text: c, callback_data: 'a' + (i + 1) }));
   const rows = toTwoColumns(catBtns);
   rows.push([
-    { text: '🆕 নিউ জিমেইল লিস্ট', callback_data: 'new_gmail_list' },
+    { text: '🆕 ইমেইল টাস্ক লিস্ট', callback_data: 'new_gmail_list' },
     { text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }
   ]);
   rows.push([
@@ -1257,14 +1170,41 @@ function buildAdminMainKeyboard() {
     { text: '🎬 অ্যাড লিস্ট', callback_data: 'aad' }
   ]);
   rows.push([
-    { text: '📊 রিপোর্ট', callback_data: 'arep' }
+    { text: '📊 রিপোর্ট', callback_data: 'arep' },
+    { text: '🏆 লিডারবোর্ড বোনাস', callback_data: 'leader_bonus_panel' }
   ]);
+  rows.push([
+    { text: '🎟 গিফট কোড', callback_data: 'gift_admin' },
+    { text: '👤 ইউজার নিয়ন্ত্রণ', callback_data: 'user_admin' }
+  ]);
+  rows.push([{ text: '✏️ বট নাম/স্বাগতম', callback_data: 'bot_text_settings' }]);
+  rows.push([{ text: '🚪 অ্যাডমিন লগআউট', callback_data: 'admin_logout' }]);
   return { inline_keyboard: rows };
 }
 
+bot.command('adminlogin', async (ctx) => {
+  if (!ctx.session) ctx.session = {};
+  if (!process.env.ADMIN_PASSWORD) return ctx.reply('ADMIN_PASSWORD .env ফাইলে সেট করা নেই।');
+  ctx.session.waitingAdminPassword = true;
+  return ctx.reply('🔐 অ্যাডমিন পাসওয়ার্ড পাঠান।');
+});
+
 bot.command('admin', (ctx) => {
-  if (!isAdmin(ctx)) return ctx.reply('❌ তুমি অ্যাডমিন না!');
+  if (!isAdmin(ctx)) return ctx.reply('🔐 আগে /adminlogin দিয়ে পাসওয়ার্ড যাচাই করুন।');
   return ctx.reply('🛠 অ্যাডমিন প্যানেল\n👇 ক্যাটাগরি বা অপশন বাছো:', { reply_markup: buildAdminMainKeyboard() });
+});
+bot.action('admin_logout', async ctx => {
+  if (!isAdmin(ctx)) return;
+  delete adminSessions[String(ctx.from.id)]; save('admin-sessions.json', adminSessions);
+  if (ctx.session) ctx.session.passwordAdmin = false;
+  try { await ctx.answerCbQuery('লগআউট হয়েছে'); } catch (e) {}
+  return ctx.reply('✅ অ্যাডমিন লগআউট সম্পন্ন।');
+});
+bot.command('adminlogout', async ctx => {
+  delete adminSessions[String(ctx.from.id)];
+  save('admin-sessions.json', adminSessions);
+  if (ctx.session) ctx.session.passwordAdmin = false;
+  return ctx.reply('✅ অ্যাডমিন লগআউট সম্পন্ন।');
 });
 
 bot.command('addad', (ctx) => {
@@ -1677,9 +1617,9 @@ function showNewGmailAdminPanel(ctx, isEdit = false) {
   const rate = formatTk(settings.newGmailRate || 12);
   const pendingCount = newGmails.filter(x => x.status === 'pending').length;
   const text =
-    '🆕 নিউ জিমেইল সেল - অ্যাডমিন কন্ট্রোল\n\n' +
-    '💰 বর্তমান নিউ জিমেইল রেট: ' + rate + ' টাকা\n' +
-    '⏳ পেন্ডিং নিউ জিমেইল: ' + pendingCount + 'টি\n\n' +
+    '📧 ইমেইল টাস্ক - অ্যাডমিন কন্ট্রোল\n\n' +
+    '💰 বর্তমান ইমেইল টাস্ক রেট: ' + rate + ' টাকা\n' +
+    '⏳ পেন্ডিং ইমেইল টাস্ক: ' + pendingCount + 'টি\n\n' +
     '👇 নিচ থেকে রেট কমাতে বা বাড়াতে পারেন:';
 
   const kb = {
@@ -1695,7 +1635,7 @@ function showNewGmailAdminPanel(ctx, isEdit = false) {
         ],
         [
           { text: '💰 রেট নিজে লিখে সেট', callback_data: 'set_new_gmail_rate' },
-          { text: '📥 নিউ জিমেইল লিস্ট (' + pendingCount + ')', callback_data: 'new_gmail_list' }
+          { text: '📥 ইমেইল টাস্ক লিস্ট (' + pendingCount + ')', callback_data: 'new_gmail_list' }
         ],
         [
           { text: '🔙 ব্যাক', callback_data: 'aback' }
@@ -1715,7 +1655,7 @@ bot.action(/^u([1-9]|10|11|12|13)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let cat = catOf('c' + ctx.match[1]);
 
-  if (cat === '🆕 নিউ জিমেইল সেল') {
+  if (cat === '📧 ইমেইল টাস্ক') {
     return openNewGmailCreator(ctx, false);
   }
 
@@ -1959,7 +1899,7 @@ bot.action(/^a([1-9]|10|11|12|13)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   let cat = catOf('c' + ctx.match[1]);
 
-  if (cat === '🆕 নিউ জিমেইল সেল') {
+  if (cat === '📧 ইমেইল টাস্ক') {
     return showNewGmailAdminPanel(ctx, false);
   }
 
@@ -2025,7 +1965,7 @@ bot.action('set_new_gmail_rate', async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   ctx.session.waitingNewGmailRate = true;
-  return ctx.reply('💰 নিউ জিমেইলের নতুন রেট কত টাকা করবা?\n\nশুধু সংখ্যাটা পাঠাও (যেমন: 15)\nবর্তমান রেট: ' + formatTk(settings.newGmailRate || 12) + ' টাকা');
+  return ctx.reply('💰 ইমেইল টাস্কের নতুন রেট কত টাকা করবা?\n\nশুধু সংখ্যাটা পাঠাও (যেমন: 15)\nবর্তমান রেট: ' + formatTk(settings.newGmailRate || 12) + ' টাকা');
 });
 
 bot.action('new_gmail_list', async (ctx) => {
@@ -2034,17 +1974,16 @@ bot.action('new_gmail_list', async (ctx) => {
   const list = newGmails
     .filter(x => x.status === 'pending')
     .sort((a, b) => (a.serialNo || a.id) - (b.serialNo || b.id));
-  if (!list.length) return ctx.reply('📥 এখন কোনো পেন্ডিং নিউ জিমেইল রিকোয়েস্ট নেই।');
-  await ctx.reply('📥 পেন্ডিং নিউ জিমেইল লিস্ট (' + list.length + 'টি):');
+  if (!list.length) return ctx.reply('📥 এখন কোনো পেন্ডিং ইমেইল টাস্ক রিকোয়েস্ট নেই।');
+  await ctx.reply('📥 পেন্ডিং ইমেইল টাস্ক লিস্ট (' + list.length + 'টি):');
   for (let g of list.slice(0, 10)) {
     const sl = g.serialNo || '?';
     const copyablePart = g.localPart || String(g.email || '').split('@')[0];
     await ctx.telegram.sendMessage(
       ctx.from.id,
-      '🔢 সিরিয়াল #' + sl + '\n🆕 *নতুন জিমেইল রিকোয়েস্ট*\n\n' +
+      '🔢 সিরিয়াল #' + sl + '\n🆕 *নতুন ইমেইল টাস্ক রিকোয়েস্ট*\n\n' +
       '👤 নাম: ' + g.name + ' (`' + g.userId + '`)\n' +
-      '📧 ইউজারনেম: `' + copyablePart + '`@gmail.com\n' +
-      '🔑 পাসওয়ার্ড: `' + g.password + '`\n' +
+      '🔐 পুরোনো লগইন তথ্য প্রদর্শন বন্ধ রাখা হয়েছে।\n' +
       '💰 রেট: ' + formatTk(g.rate) + ' টাকা\n' +
       '🕒 সময়: ' + g.time + '\n🆔 ID: ' + g.id,
       {
@@ -2084,7 +2023,7 @@ bot.action(/^ngok_(\d+)$/, async (ctx) => {
   try {
     await ctx.telegram.sendMessage(
       g.userId,
-      '✅ আপনার নিউ জিমেইল কাজটি অ্যাপ্রুভ হয়েছে!\n\n📧 ইউজারনেম: `' + g.email + '`' +
+      '✅ আপনার ইমেইল টাস্ক কাজটি অ্যাপ্রুভ হয়েছে!\n\n📧 ইউজারনেম: `' + g.email + '`' +
       '\n💰 যোগ হয়েছে: ' + formatTk(reward) + ' টাকা' +
       '\n💰 বর্তমান ব্যালেন্স: ' + formatTk(u.balance) + ' টাকা',
       { parse_mode: 'Markdown' }
@@ -2110,7 +2049,7 @@ bot.action(/^ngrj_(\d+)$/, async (ctx) => {
   try {
     await ctx.telegram.sendMessage(
       g.userId,
-      '❌ আপনার নিউ জিমেইল কাজটি রিজেক্ট হয়েছে!\n\n📧 ইউজারনেম: `' + g.email + '`',
+      '❌ আপনার ইমেইল টাস্ক কাজটি রিজেক্ট হয়েছে!\n\n📧 ইউজারনেম: `' + g.email + '`',
       { parse_mode: 'Markdown' }
     );
   } catch (e) {}
@@ -2285,7 +2224,7 @@ bot.action('arep', async (ctx) => {
     '\n💰 মোট ব্যালেন্স: ' + formatTk(total) + ' টাকা' +
     '\n📋 টাস্ক: ' + tasks.length + 'টা' +
     '\n📝 জব পোস্ট: ' + jobPostSubmissions.length + 'টা' +
-    '\n🆕 নিউ জিমেইল: ' + newGmails.length + 'টা' +
+    '\n🆕 ইমেইল টাস্ক: ' + newGmails.length + 'টা' +
     '\n💸 উইথড্র: ' + withdraws.length + 'টা' +
     '\n🎛 উইথড্র স্ট্যাটাস: ' + (settings.withdrawEnabled ? 'চালু' : 'বন্ধ') +
     '\n💵 মিনিমাম উইথড্র: ' + formatTk(settings.minWithdraw) + ' Tk (' + formatTk(settings.withdrawFeePercent) + '% চার্জ)'
@@ -2317,11 +2256,6 @@ bot.action(['wd_nagad', 'wd_bkash', 'wd_recharge'], async (ctx) => {
   if (!settings.withdrawEnabled) {
     try { await ctx.answerCbQuery('উইথড্র বন্ধ আছে!', { show_alert: true }); } catch (e) {}
     return ctx.reply('⛔ বর্তমানে উইথড্র অপশন সাময়িকভাবে বন্ধ আছে।');
-  }
-
-  if (!hasRequiredApprovedGmail(ctx.from.id)) {
-    try { await ctx.answerCbQuery('আগে ১টি জিমেইল অ্যাপ্রুভ হতে হবে!', { show_alert: true }); } catch (e) {}
-    return replyGmailWithdrawRequirement(ctx);
   }
 
   let chosenMethod = 'বিকাশ';
@@ -2476,6 +2410,68 @@ bot.on('text', async (ctx) => {
   if (!ctx.session) ctx.session = {};
   let txt = ctx.message.text.trim();
   if (txt.startsWith('/')) return;
+
+  if (ctx.session.waitingAdminPassword) {
+    ctx.session.waitingAdminPassword = false;
+    const attempts = load('admin-login-attempts.json', {});
+    const attempt = attempts[String(ctx.from.id)] || { count: 0, until: 0 };
+    if (Number(attempt.until || 0) > Date.now()) return ctx.reply('⛔ অনেকবার ভুল চেষ্টা হয়েছে। কিছুক্ষণ পরে চেষ্টা করুন।');
+    const expected = String(process.env.ADMIN_PASSWORD || '');
+    const supplied = String(txt);
+    const crypto = require('crypto');
+    const a = Buffer.from(supplied); const b = Buffer.from(expected);
+    const ok = a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+    if (!ok) return ctx.reply('❌ পাসওয়ার্ড সঠিক নয়।');
+    adminSessions[String(ctx.from.id)] = Date.now() + ADMIN_SESSION_TTL_MS;
+    save('admin-sessions.json', adminSessions);
+    ctx.session.passwordAdmin = true;
+    return ctx.reply('✅ অ্যাডমিন লগইন সফল। ৩০ দিন পর্যন্ত লগইন থাকবে।', { reply_markup: buildAdminMainKeyboard() });
+  }
+
+  if (ctx.session.adminInputMode && isAdmin(ctx)) {
+    const specialMode = ctx.session.adminInputMode;
+    if (specialMode === 'user_action') {
+      ctx.session.adminInputMode = null; const m = txt.match(/^(BAN|UNBAN)\s+(\d+)$/i); if (!m) return ctx.reply('BAN ID অথবা UNBAN ID লিখুন।');
+      const id=m[2]; if(m[1].toUpperCase()==='BAN'){bannedUsers[id]=true;save('banned-users.json',bannedUsers);return ctx.reply('✅ ইউজার ব্যান হয়েছে।');}
+      delete bannedUsers[id];save('banned-users.json',bannedUsers);return ctx.reply('✅ ইউজার আনব্যান হয়েছে।');
+    }
+    if (specialMode === 'gift_create') {
+      ctx.session.adminInputMode = null;
+      const parts = txt.split('|').map(x => x.trim());
+      const code = (parts[0] || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const amount = Number(parts[1]);
+      const uses = Number(parts[2] || 1);
+      if (!code || !Number.isFinite(amount) || amount <= 0 || !Number.isInteger(uses) || uses < 1) return ctx.reply('ফরম্যাট: CODE | টাকা | ব্যবহারসংখ্যা\nউদাহরণ: EARN50 | 50 | 100');
+      if (giftCodes.some(x => String(x.code).toUpperCase() === code)) return ctx.reply('এই কোড আগে থেকেই আছে।');
+      giftCodes.push({ id: String(Date.now()), code, amount: roundMoney(amount), uses, redeemedBy: [], active: true, createdAt: Date.now() });
+      save('giftcodes.json', giftCodes);
+      return ctx.reply('✅ গিফট কোড তৈরি হয়েছে: ' + code + ' (' + formatTk(amount) + ' টাকা)\nব্যবহারসীমা: ' + uses + ' জন');
+    }
+    if (specialMode === 'withdraw_min_referrals') {
+      ctx.session.adminInputMode = null;
+      const n = Number(txt);
+      if (!Number.isInteger(n) || n < 0 || n > 1000000) return ctx.reply('০ বা তার বেশি পূর্ণ সংখ্যা লিখুন।');
+      settings.withdrawMinReferrals = n; saveSettings();
+      return ctx.reply('✅ উইথড্রের ন্যূনতম রেফার শর্ত ' + n + ' জন সেট হয়েছে।');
+    }
+    if (specialMode === 'task_bonus' || specialMode === 'refer_bonus' || specialMode === 'bot_name' || specialMode === 'welcome_message') {
+      ctx.session.adminInputMode = null;
+      if (specialMode === 'task_bonus' || specialMode === 'refer_bonus') {
+        const v = roundMoney(txt); if (!Number.isFinite(v) || v < 0) return ctx.reply('সঠিক টাকার পরিমাণ দিন।');
+        if (specialMode === 'task_bonus') settings.taskWinnerBonus = v; else settings.referWinnerBonus = v;
+      } else if (specialMode === 'bot_name') {
+        settings.botName = txt.slice(0, 64);
+        saveSettings();
+        try {
+          await bot.telegram.setMyName(settings.botName);
+          return ctx.reply('✅ বটের Telegram display name আপডেট হয়েছে। Username পরিবর্তন করতে BotFather ব্যবহার করতে হবে।');
+        } catch (e) {
+          return ctx.reply('✅ বটের মেসেজে দেখানো নাম আপডেট হয়েছে। Telegram display name API-তে পরিবর্তন করা যায়নি: ' + String(e.message || e).slice(0, 180));
+        }
+      } else settings.welcomeMessage = txt.slice(0, 500);
+      saveSettings(); return ctx.reply('✅ সেটিংস আপডেট হয়েছে।');
+    }
+  }
 
   // অ্যাডমিন ইনপুট হ্যান্ডলার
   if (ctx.session.adminInputMode && isAdmin(ctx)) {
@@ -2670,7 +2666,7 @@ bot.on('text', async (ctx) => {
     settings.newGmailRate = val;
     saveSettings();
     ctx.session.waitingNewGmailRate = false;
-    await ctx.reply('✅ নতুন নিউ জিমেইল রেট সেট হয়েছে: ' + formatTk(settings.newGmailRate) + ' টাকা / পিস');
+    await ctx.reply('✅ নতুন ইমেইল টাস্ক রেট সেট হয়েছে: ' + formatTk(settings.newGmailRate) + ' টাকা / পিস');
     return showNewGmailAdminPanel(ctx, false);
   }
 
@@ -2891,11 +2887,6 @@ bot.action('wd_submit', async (ctx) => {
     return ctx.reply('⛔ বর্তমানে উইথড্র অপশন সাময়িকভাবে বন্ধ আছে।');
   }
 
-  if (!hasRequiredApprovedGmail(ctx.from.id)) {
-    try { await ctx.answerCbQuery('আগে ১টি জিমেইল অ্যাপ্রুভ হতে হবে!', { show_alert: true }); } catch (e) {}
-    return replyGmailWithdrawRequirement(ctx);
-  }
-
   try { await ctx.answerCbQuery(); } catch (e) {}
   let s = ctx.session || {};
   let amt = roundMoney(s.wd_amount);
@@ -3107,6 +3098,166 @@ bot.action('myprofile', showProfile);
 bot.action('my_profile', showProfile);
 bot.command('profile', async (ctx) => { return showProfile(ctx); });
 bot.command('myprofile', async (ctx) => { return showProfile(ctx); });
+
+// ===== EXTRA FEATURES: PHONE UNIQUENESS, GIFTCODES, LEADERBOARDS, ADMIN CONTROL =====
+function taskScore(uid) {
+  const u = users[String(uid)] || {};
+  const approved = proofs.filter(p => String(p.userId) === String(uid) && p.status === 'approved').length;
+  return Math.max(approved, Array.isArray(u.completedTasks) ? u.completedTasks.length : 0);
+}
+function getLeaderboard(kind) {
+  return Object.keys(users).map(uid => ({ uid, user: users[uid] || {}, score: kind === 'refer' ? getActualReferralCount(uid) : taskScore(uid) }))
+    .sort((a,b) => b.score - a.score).slice(0, 10);
+}
+function leaderboardText(kind) {
+  const rows = getLeaderboard(kind).filter(x => x.score > 0); const label = kind === 'refer' ? 'রেফার' : 'টাস্ক';
+  return '🏆 ' + label + ' লিডারবোর্ড\n\n' + (rows.length ? rows.map((x,i) => (i+1)+'. '+(x.user.name || 'User')+' — '+x.score).join('\n') : 'এখনো তথ্য নেই।');
+}
+bot.hears('🏆 লিডারবোর্ড', async ctx => ctx.reply('🏆 লিডারবোর্ড বাছাই করুন:', { reply_markup: { inline_keyboard: [[{text:'📋 টাস্ক',callback_data:'lb_task'},{text:'👥 রেফার',callback_data:'lb_refer'}]] } }));
+bot.action('lb_task', async ctx => { try{await ctx.answerCbQuery();}catch(e){} return ctx.reply(leaderboardText('task')); });
+bot.action('lb_refer', async ctx => { try{await ctx.answerCbQuery();}catch(e){} return ctx.reply(leaderboardText('refer')); });
+bot.hears('🎁 গিফট কোড', ctx => ctx.reply('🎟 গিফট কোড রিডিম করতে /redeem CODE লিখুন।'));
+bot.command('redeem', async ctx => {
+  const code = String((ctx.message.text.split(/\s+/)[1] || '')).toUpperCase(); if (!code) return ctx.reply('ব্যবহার: /redeem CODE');
+  const g = giftCodes.find(x => String(x.code).toUpperCase() === code && x.active !== false);
+  if (!g) return ctx.reply('❌ কোডটি পাওয়া যায়নি বা বন্ধ।');
+  if (!Array.isArray(g.redeemedBy)) g.redeemedBy = [];
+  if (g.redeemedBy.includes(String(ctx.from.id))) return ctx.reply('এই কোড আপনি আগেই ব্যবহার করেছেন।');
+  if (g.redeemedBy.length >= Number(g.uses || 1)) return ctx.reply('এই কোডের ব্যবহারসীমা শেষ।');
+  const u = ensureUserObj(ctx.from.id, ctx.from.first_name); u.balance = roundMoney((u.balance || 0) + Number(g.amount)); u.totalEarned = roundMoney((u.totalEarned || 0) + Number(g.amount));
+  g.redeemedBy.push(String(ctx.from.id)); save('giftcodes.json', giftCodes); save('users.json', users);
+  return ctx.reply('✅ গিফট কোড সফল! আপনার ব্যালেন্সে '+formatTk(g.amount)+' টাকা যোগ হয়েছে।');
+});
+bot.action('gift_admin', async ctx => {
+  if (!isAdmin(ctx)) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  return ctx.reply('🎟 গিফট কোড ম্যানেজমেন্ট', { reply_markup: { inline_keyboard: [
+    [{ text: '➕ নতুন কোড তৈরি', callback_data: 'gift_create' }],
+    [{ text: '📋 কোডের তালিকা', callback_data: 'gift_list' }]
+  ] } });
+});
+bot.action('gift_create', async ctx => {
+  if (!isAdmin(ctx)) return;
+  if (!ctx.session) ctx.session = {};
+  ctx.session.adminInputMode = 'gift_create';
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  return ctx.reply('নতুন কোড দিন: CODE | টাকা | ব্যবহারসংখ্যা\nউদাহরণ: EARN50 | 50 | 100');
+});
+bot.action('gift_list', async ctx => {
+  if (!isAdmin(ctx)) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!giftCodes.length) return ctx.reply('এখনো কোনো গিফট কোড তৈরি হয়নি।');
+  const rows = giftCodes.slice(-30).reverse().map(g => [{ text: (g.active === false ? '⛔ ' : '🎟 ') + g.code + ' | ' + formatTk(g.amount) + ' টাকা | ' + ((g.redeemedBy || []).length) + '/' + (g.uses || 1), callback_data: 'gift_manage_' + String(g.id || g.code).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) }]);
+  rows.push([{ text: '🔙 গিফট কোড মেনু', callback_data: 'gift_admin' }]);
+  return ctx.reply('📋 গিফট কোড তালিকা (সর্বশেষ ৩০টি):', { reply_markup: { inline_keyboard: rows } });
+});
+bot.action(/^gift_manage_(.+)$/, async ctx => {
+  if (!isAdmin(ctx)) return;
+  const key = String(ctx.match[1]);
+  const g = giftCodes.find(x => String(x.id || x.code).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) === key);
+  if (!g) return ctx.reply('কোডটি পাওয়া যায়নি।');
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  return ctx.reply('কোড: ' + g.code + '\nপরিমাণ: ' + formatTk(g.amount) + ' টাকা\nব্যবহার: ' + ((g.redeemedBy || []).length) + '/' + (g.uses || 1) + '\nঅবস্থা: ' + (g.active === false ? 'বন্ধ' : 'চালু'), { reply_markup: { inline_keyboard: [
+    [{ text: g.active === false ? '🟢 চালু করুন' : '🔴 বন্ধ করুন', callback_data: 'gift_toggle_' + key }],
+    [{ text: '🗑️ মুছে ফেলুন', callback_data: 'gift_delete_' + key }],
+    [{ text: '🔙 তালিকা', callback_data: 'gift_list' }]
+  ] } });
+});
+bot.action(/^gift_toggle_(.+)$/, async ctx => {
+  if (!isAdmin(ctx)) return;
+  const key = String(ctx.match[1]); const g = giftCodes.find(x => String(x.id || x.code).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) === key);
+  if (!g) return ctx.reply('কোডটি পাওয়া যায়নি।');
+  g.active = g.active === false; save('giftcodes.json', giftCodes);
+  try { await ctx.answerCbQuery(g.active ? 'কোড চালু' : 'কোড বন্ধ'); } catch (e) {}
+  return ctx.reply('✅ ' + g.code + ' কোড ' + (g.active ? 'চালু' : 'বন্ধ') + ' করা হয়েছে।');
+});
+bot.action(/^gift_delete_(.+)$/, async ctx => {
+  if (!isAdmin(ctx)) return;
+  const key = String(ctx.match[1]); const idx = giftCodes.findIndex(x => String(x.id || x.code).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) === key);
+  if (idx < 0) return ctx.reply('কোডটি পাওয়া যায়নি।');
+  const [g] = giftCodes.splice(idx, 1);
+  const giftAudit = load('giftcode-audit.json', []);
+  giftAudit.push({ action: 'deleted', code: g.code, amount: g.amount, redeemedBy: (g.redeemedBy || []).slice(), at: Date.now(), by: String(ctx.from.id) });
+  save('giftcode-audit.json', giftAudit); save('giftcodes.json', giftCodes);
+  try { await ctx.answerCbQuery('কোড মুছে ফেলা হয়েছে'); } catch (e) {}
+  return ctx.reply('🗑️ ' + g.code + ' মুছে ফেলা হয়েছে।');
+});
+bot.action('leader_bonus_panel', async ctx => { if (!isAdmin(ctx)) return; try{await ctx.answerCbQuery();}catch(e){} return ctx.reply('🏆 বর্তমান টাস্ক বিজয়ী বোনাস: '+formatTk(settings.taskWinnerBonus||0)+' টাকা\n👥 রেফার বিজয়ী বোনাস: '+formatTk(settings.referWinnerBonus||0)+' টাকা', {reply_markup:{inline_keyboard:[[ {text:'টাস্ক বোনাস সেট',callback_data:'set_task_bonus'}, {text:'রেফার বোনাস সেট',callback_data:'set_refer_bonus'} ],[{text:'বিজয়ীদের বোনাস দিন',callback_data:'award_leaders'}],[{text:'♻️ নতুন রাউন্ড শুরু (রিসেট)',callback_data:'reset_leader_awards'}]]}}); });
+bot.action('set_task_bonus', async ctx => { if(!isAdmin(ctx))return; ctx.session.adminInputMode='task_bonus'; return ctx.reply('টাস্ক লিডার বোনাসের টাকা লিখুন।'); });
+bot.action('set_refer_bonus', async ctx => { if(!isAdmin(ctx))return; ctx.session.adminInputMode='refer_bonus'; return ctx.reply('রেফার লিডার বোনাসের টাকা লিখুন।'); });
+bot.action('award_leaders', async ctx => {
+  if (!isAdmin(ctx)) return;
+  if (!settings.leaderBonusAwards || typeof settings.leaderBonusAwards !== 'object') settings.leaderBonusAwards = {};
+  const winners = [ ['task', getLeaderboard('task')[0], Number(settings.taskWinnerBonus || 0), 'টাস্ক'], ['refer', getLeaderboard('refer')[0], Number(settings.referWinnerBonus || 0), 'রেফার'] ];
+  const out = [];
+  for (const [kind, winner, amount, label] of winners) {
+    if (!winner || winner.score <= 0 || amount <= 0) continue;
+    const awardKey = kind; // প্রতি রাউন্ডে টাস্ক ও রেফার—প্রতিটিতে একবারই পুরস্কার
+    if (settings.leaderBonusAwards[awardKey]) { out.push(label + ': আগেই দেওয়া হয়েছে (' + winner.uid + ')'); continue; }
+    const u = ensureUserObj(winner.uid);
+    u.balance = roundMoney((u.balance || 0) + amount);
+    u.totalEarned = roundMoney((u.totalEarned || 0) + amount);
+    settings.leaderBonusAwards[awardKey] = { uid: winner.uid, amount, score: winner.score, at: Date.now() };
+    out.push(label + ': ' + winner.uid + ' +' + formatTk(amount));
+  }
+  save('users.json', users); saveSettings();
+  try { await ctx.answerCbQuery('প্রক্রিয়া সম্পন্ন'); } catch (e) {}
+  return ctx.reply(out.length ? '🏆 বোনাসের ফলাফল\n' + out.join('\n') : 'বোনাস দেওয়ার মতো পরিমাণ সেট নেই।');
+});
+bot.action('reset_leader_awards', async ctx => {
+  if (!isAdmin(ctx)) return;
+  settings.leaderBonusAwards = {};
+  saveSettings();
+  try { await ctx.answerCbQuery('নতুন রাউন্ড শুরু হয়েছে'); } catch (e) {}
+  return ctx.reply('♻️ লিডারবোর্ড বোনাসের পুরোনো রেকর্ড রিসেট হয়েছে। এখন নতুন রাউন্ডে একবার বোনাস দেওয়া যাবে।');
+});
+bot.action('user_admin', async ctx => { if(!isAdmin(ctx))return; if(!ctx.session)ctx.session={}; ctx.session.adminInputMode='user_action'; return ctx.reply('ইউজার নিয়ন্ত্রণ: BAN ID অথবা UNBAN ID লিখুন।'); });
+bot.action('bot_text_settings', async ctx => { if(!isAdmin(ctx))return; return ctx.reply('কোনটি পরিবর্তন করবেন?',{reply_markup:{inline_keyboard:[[ {text:'বটের নাম',callback_data:'set_bot_name'}, {text:'স্বাগতম বার্তা',callback_data:'set_welcome'} ]]}}); });
+bot.action('set_bot_name', async ctx => { if(!isAdmin(ctx))return; ctx.session.adminInputMode='bot_name'; return ctx.reply('নতুন বটের প্রদর্শিত নাম লিখুন। এটি বটের মেসেজে দেখাবে; Telegram-এর আসল নাম/username BotFather থেকে বদলাতে হয়।'); });
+bot.action('set_welcome', async ctx => { if(!isAdmin(ctx))return; ctx.session.adminInputMode='welcome_message'; return ctx.reply('নতুন স্বাগতম বার্তা লিখুন।'); });
+// Admin ban/unban and settings input are handled here without changing existing task flows.
+const originalAdminTextModes = true;
+
+function normalizePhoneNumber(raw) {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  // Bangladesh local 01XXXXXXXXX and 8801XXXXXXXXX are stored in one canonical form.
+  if (digits.startsWith('00880')) digits = digits.slice(2);
+  if (digits.startsWith('880')) return '+' + digits;
+  if (digits.startsWith('0') && digits.length === 11) return '+880' + digits.slice(1);
+  return '+' + digits;
+}
+function rebuildPhoneIndex() {
+  const rebuilt = {};
+  for (const [uid, user] of Object.entries(users || {})) {
+    if (!user || !user.phone) continue;
+    const normalized = normalizePhoneNumber(user.phone);
+    if (normalized && !rebuilt[normalized]) rebuilt[normalized] = String(uid);
+  }
+  phoneIndex = rebuilt;
+  save('phone-index.json', phoneIndex);
+}
+rebuildPhoneIndex();
+bot.on('contact', async ctx => {
+  const c = ctx.message.contact;
+  const uid = String(ctx.from.id);
+  if (!c || String(c.user_id) !== uid) return ctx.reply('নিরাপত্তার জন্য নিজের Telegram contact share করুন।');
+  const phone = normalizePhoneNumber(c.phone_number);
+  if (!phone || phone.length < 8 || phone.length > 16) return ctx.reply('সঠিক ফোন নম্বর পাওয়া যায়নি।');
+  const owner = phoneIndex[phone];
+  if (owner && String(owner) !== uid) return ctx.reply('❌ এই ফোন নম্বরটি ইতিমধ্যে অন্য অ্যাকাউন্টে যুক্ত আছে।');
+  const u = ensureUserObj(uid, ctx.from.first_name);
+  if (u.phone) {
+    const oldPhone = normalizePhoneNumber(u.phone);
+    if (oldPhone && oldPhone !== phone && String(phoneIndex[oldPhone]) === uid) delete phoneIndex[oldPhone];
+  }
+  phoneIndex[phone] = uid;
+  u.phone = phone;
+  save('phone-index.json', phoneIndex);
+  save('users.json', users);
+  return ctx.reply('✅ ফোন নম্বর ইউনিকভাবে যুক্ত হয়েছে। এটি Telegram contact share যাচাই; SMS OTP নয়।');
+});
+bot.hears('📱 ফোন ভেরিফাই', ctx => ctx.reply('নিজের ফোন নম্বর যুক্ত করুন:',{reply_markup:{keyboard:[[ {text:'📱 নিজের ফোন নম্বর শেয়ার করুন',request_contact:true} ],[{text:'🔙 মেনু'}]],resize_keyboard:true,one_time_keyboard:true}}));
 
 bot.catch((err, ctx) => {
   console.log('Bot error, but NOT crashing:', err.message);
