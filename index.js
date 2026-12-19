@@ -17,6 +17,36 @@ if (!process.env.BOT_TOKEN) {
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
 
+// Telegram Bot API 9.4 native button colors. Apply styles centrally so every
+// reply/inline keyboard (user and admin menus, task actions, verification) gets
+// consistent colors without changing its callback_data or button text.
+function styleTelegramKeyboard(markup) {
+  if (!markup || typeof markup !== 'object') return markup;
+  const palette = ['primary', 'success', 'success', 'primary', 'danger', 'primary', 'success', 'primary'];
+  const clone = { ...markup };
+  for (const key of ['keyboard', 'inline_keyboard']) {
+    if (!Array.isArray(clone[key])) continue;
+    let index = 0;
+    clone[key] = clone[key].map(row => Array.isArray(row) ? row.map(button => {
+      const style = palette[index++ % palette.length];
+      if (typeof button === 'string') return { text: button, style };
+      if (!button || typeof button !== 'object') return button;
+      return { ...button, style: button.style || style };
+    }) : row);
+  }
+  return clone;
+}
+
+// Telegraf forwards unknown Bot API fields unchanged; style is supported by
+// Telegram Bot API 9.4 for both KeyboardButton and InlineKeyboardButton.
+const originalCallApi = bot.telegram.callApi.bind(bot.telegram);
+bot.telegram.callApi = (method, payload, options) => {
+  if (payload && payload.reply_markup) {
+    payload = { ...payload, reply_markup: styleTelegramKeyboard(payload.reply_markup) };
+  }
+  return originalCallApi(method, payload, options);
+};
+
 // ===== CONFIG: FORCE JOIN & SUPPORT =====
 const FORCE_CHANNEL = '@BDFIRESQUAD1';
 const FORCE_CHANNEL_URL = 'https://t.me/BDFIRESQUAD1';
@@ -541,8 +571,7 @@ function mainKb() {
   return {
     reply_markup: {
       // সব ইউজার মেনু একই স্থায়ী নিচের কিবোর্ডে; দুই কলামে সাজানো।
-      // Telegram Reply Keyboard-এ বাটনের আসল background color বট থেকে নির্ধারণ করা যায় না;
-      // তাই রঙিন emoji ব্যবহার করে ভিজ্যুয়াল পার্থক্য রাখা হয়েছে।
+      // Bot API 9.4-এর native style দিয়ে প্রতিটি বাটনে নীল/সবুজ/লাল রং বসে।
       keyboard: [
         [{ text: '📋 মাইক্রো টাস্ক' }, { text: '👤 প্রোফাইল' }],
         [{ text: '💰 ব্যালেন্স' }, { text: '👥 রেফার' }],
@@ -3216,4 +3245,17 @@ bot.action('award_leaders', async ctx => {
     out.push(label + ': ' + winner.uid + ' +' + formatTk(amount));
   }
   save('users.json', users); saveSettings();
-  try { await ctx.answerCbQuery('প্রক্রি
+  try { await ctx.answerCbQuery('প্রক্রিয়া সম্পন্ন'); } catch (e) {}
+  return ctx.reply(out.length ? '🏆 বোনাসের ফলাফল\n' + out.join('\n') : 'বোনাস দেওয়ার মতো পরিমাণ সেট নেই।');
+});
+bot.action('reset_leader_awards', async ctx => {
+  if (!isAdmin(ctx)) return;
+  settings.leaderBonusAwards = {};
+  saveSettings();
+  try { await ctx.answerCbQuery('নতুন রাউন্ড শুরু হয়েছে'); } catch (e) {}
+  return ctx.reply('♻️ লিডারবোর্ড বোনাসের পুরোনো রেকর্ড রিসেট হয়েছে। এখন নতুন রাউন্ডে একবার বোনাস দেওয়া যাবে।');
+});
+bot.action('user_admin', async ctx => { if(!isAdmin(ctx))return; if(!ctx.session)ctx.session={}; ctx.session.adminInputMode='user_action'; return ctx.reply('ইউজার নিয়ন্ত্রণ: BAN ID অথবা UNBAN ID লিখুন।'); });
+bot.action('bot_text_settings', async ctx => { if(!isAdmin(ctx))return; return ctx.reply('কোনটি পরিবর্তন করবেন?',{reply_markup:{inline_keyboard:[[ {text:'বটের নাম',callback_data:'set_bot_name'}, {text:'স্বাগতম বার্তা',callback_data:'set_welcome'} ]]}}); });
+bot.action('set_bot_name', async ctx => { if(!isAdmin(ctx))return; ctx.session.adminInputMode='bot_name'; return ctx.reply('নতুন বটের প্রদর্শিত নাম লিখুন। এটি বটের মেসেজে দেখাবে; Telegram-এর আসল নাম/username BotFather থেকে বদলাতে হয়।'); });
+bot.action('set_welcome', async ctx => { if(!isAdmin(ctx))return; ctx.session.adminInputMode='welcome_message'; return ctx.reply('নতুন স্বাগতম বার্তা লিখুন।'); });
