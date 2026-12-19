@@ -52,7 +52,6 @@ async function ensureAdminAction(ctx) {
 
 // ===== CATEGORY ORDER: TOP 3 FIRST, REST BELOW =====
 const CATS = [
-  '📧 ইমেইল টাস্ক',
   '💼 মাইক্রো জব',
   '📢 চ্যানেল জয়েন',
   '👍 ফেসবুক ফলো',
@@ -69,10 +68,10 @@ const CATS = [
 
 // ইউজার যেসব কাজ করতে পারে (ইমেইল টাস্ক সেল ও নিউ জব পোস্ট বাদে সব ক্যাটাগরি)
 const POSTABLE_CATS = CATS.filter(
-  c => c !== '📧 ইমেইল টাস্ক' && c !== '📝 নিউ জব পোস্ট'
+  c => c !== '📝 নিউ জব পোস্ট'
 );
 
-const LIMIT_EXCLUDED_CATS = ['💼 মাইক্রো জব', '📝 নিউ জব পোস্ট', '📧 ইমেইল টাস্ক'];
+const LIMIT_EXCLUDED_CATS = ['💼 মাইক্রো জব', '📝 নিউ জব পোস্ট'];
 const MIN_LIMITED_PRICE = 0.1;  // সর্বনিম্ন ১০ পয়সা (0.10 টাকা)
 const MIN_TASK_LIMIT = 0;       // সর্বনিম্ন লিমিট 0
 const MAX_TASK_LIMIT = 100000;  // সর্বোচ্চ লিমিট 100,000 (এক লক্ষ)
@@ -538,17 +537,20 @@ async function getBotUsername(ctx) {
 }
 
 function mainKb() {
+  // পরিচ্ছন্ন ২-কলামের মেনু: সব বাটনের টেক্সট আগের মতোই রাখা হয়েছে,
+  // তাই বিদ্যমান bot.hears হ্যান্ডলারগুলো অপরিবর্তিতভাবে কাজ করবে।
   return {
     reply_markup: {
       keyboard: [
         [{ text: '📋 মাইক্রো টাস্ক' }, { text: '👤 প্রোফাইল' }],
-        [{ text: '👥 রেফার' }, { text: '🛠 সাপোর্ট' }],
         [{ text: '💰 ব্যালেন্স' }, { text: '💸 উইথড্র' }],
-        [{ text: '🎬 অ্যাড দেখুন' }, { text: '📧 ইমেইল টাস্ক' }],
-        [{ text: '🏆 লিডারবোর্ড' }, { text: '🎁 গিফট কোড' }],
-        [{ text: '📱 ফোন ভেরিফাই' }]
+        [{ text: '👥 রেফার' }, { text: '🏆 লিডারবোর্ড' }],
+        [{ text: '🎬 অ্যাড দেখুন' }, { text: '🎁 গিফট কোড' }],
+        [{ text: '📱 ফোন ভেরিফাই' }, { text: '🛠 সাপোর্ট' }]
       ],
-      resize_keyboard: true
+      resize_keyboard: true,
+      is_persistent: true,
+      input_field_placeholder: 'নিচের মেনু থেকে একটি অপশন বেছে নিন'
     }
   };
 }
@@ -1062,14 +1064,15 @@ bot.action('confirm_new_gmail_created', async (ctx) => { try { await ctx.answerC
 
 bot.hears('📋 মাইক্রো টাস্ক', (ctx) => {
   const rawBtns = CATS.map((c, i) => ({ text: c, callback_data: 'u' + (i + 1) }));
-  return ctx.reply('✨ প্রিমিয়াম টাস্ক ✨\n👇 ক্যাটাগরি বাছো:', {
+  return ctx.reply('╭━━━━━━━━━━━━━━━━━━╮\n     ✨ 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐄𝐀𝐑𝐍 𝐁𝐃 ✨\n╰━━━━━━━━━━━━━━━━━━╯\n\n📋 *টাস্ক সেন্টার*\nআপনার পছন্দের ক্যাটাগরি নির্বাচন করুন।\n👇 নিচের বাটন থেকে কাজ বেছে নিন:', {
+    parse_mode: 'Markdown',
     reply_markup: { inline_keyboard: toTwoColumns(rawBtns) }
   });
 });
 
 bot.hears('💰 ব্যালেন্স', (ctx) => {
   let u = ensureUserObj(ctx.from.id, ctx.from.first_name);
-  return ctx.reply('💰 ব্যালেন্স: ' + formatTk(u.balance || 0) + ' টাকা');
+  return ctx.reply('╭━━━━━━━━━━━━━━━━━━╮\n        💰 *আপনার ব্যালেন্স*\n╰━━━━━━━━━━━━━━━━━━╯\n\n💵 *বর্তমান ব্যালেন্স*\n' + formatTk(u.balance || 0) + ' টাকা\n\n✨ কাজ সম্পন্ন করে আয় বাড়ান।', { parse_mode: 'Markdown', ...mainKb() });
 });
 
 bot.hears('👥 রেফার', async (ctx) => {
@@ -1077,13 +1080,13 @@ bot.hears('👥 রেফার', async (ctx) => {
   const bonus = formatTk(settings.referBonus || 0);
   const link = 'https://t.me/' + botUsername + '?start=' + ctx.from.id;
   return ctx.reply(
-    '👥 রেফার লিংক:\n' + link + '\n\n🎁 প্রতি রেফারে ' + bonus + ' টাকা'
+    '╭━━━━━━━━━━━━━━━━━━╮\n          👥 *রেফার সেন্টার*\n╰━━━━━━━━━━━━━━━━━━╯\n\n🎁 প্রতি সফল রেফারে বোনাস: *' + bonus + ' টাকা*\n\n🔗 *আপনার ব্যক্তিগত রেফার লিংক:*\n' + link + '\n\n📨 লিংকটি বন্ধুদের সঙ্গে শেয়ার করুন।'
   );
 });
 
 bot.hears('🛠 সাপোর্ট', (ctx) => {
   return ctx.reply(
-    '🛠 সাপোর্ট\n\nযেকোনো প্রশ্ন, সমস্যা বা সাহায্যের জন্য যোগাযোগ করো:\n📢 চ্যানেল: ' + FORCE_CHANNEL + '\n👉 সাপোর্ট: ' + SUPPORT_USERNAME + '\n\nনিচের বাটনে চাপ দিয়ে সরাসরি মেসেজ পাঠাও অথবা প্রশ্নটা লিখে পাঠাও।',
+    '╭━━━━━━━━━━━━━━━━━━╮\n          🛠 *সাপোর্ট সেন্টার*\n╰━━━━━━━━━━━━━━━━━━╯\n\nকোনো সমস্যা বা প্রশ্ন থাকলে আমাদের সঙ্গে যোগাযোগ করুন।\n\n📢 *অফিশিয়াল চ্যানেল:* ' + FORCE_CHANNEL + '\n💬 *সাপোর্ট:* ' + SUPPORT_USERNAME + '\n\nনিচের বাটন থেকে প্রয়োজনীয় জায়গায় যান।',
     {
       reply_markup: {
         inline_keyboard: [
@@ -1134,8 +1137,7 @@ bot.hears('💸 উইথড্র', (ctx) => {
   }
 
   return ctx.reply(
-    '💸 উইথড্র\n💰 ব্যালেন্স: ' + formatTk(bal) + ' টাকা\n' +
-    '📋 সর্বনিম্ন: ' + formatTk(minWd) + ' টাকা | 📉 চার্জ: ' + sample.feePct + '%\n👇 মেথড বাছো:',
+    '╭━━━━━━━━━━━━━━━━━━╮\n          💸 *উইথড্র সেন্টার*\n╰━━━━━━━━━━━━━━━━━━╯\n\n💰 বর্তমান ব্যালেন্স: *' + formatTk(bal) + ' টাকা*\n📌 সর্বনিম্ন উইথড্র: *' + formatTk(minWd) + ' টাকা*\n📉 সার্ভিস চার্জ: *' + sample.feePct + '%*\n\n👇 পেমেন্ট মেথড নির্বাচন করুন:',
     {
       reply_markup: {
         inline_keyboard: rows
@@ -1149,7 +1151,8 @@ bot.hears('🎬 অ্যাড দেখুন', (ctx) => {
   let ad = ads[0];
   if (!ctx.session) ctx.session = {};
   ctx.session.waitingAd = ad.id;
-  return ctx.reply('🎬 ' + ad.title + '\n💰 পাবা: ' + formatTk(ad.reward) + ' টাকা\n\nলিংকে গিয়ে দেখো, স্ক্রিনশট পাঠাও', {
+  return ctx.reply('╭━━━━━━━━━━━━━━━━━━╮\n           🎬 *স্পনসরড টাস্ক*\n╰━━━━━━━━━━━━━━━━━━╯\n\n📌 কাজ: *' + ad.title + '*\n🎁 পুরস্কার: *' + formatTk(ad.reward) + ' টাকা*\n\n🔗 নিচের বাটনে গিয়ে কাজটি সম্পন্ন করুন, তারপর নির্দেশনা অনুযায়ী স্ক্রিনশট পাঠান।', {
+    parse_mode: 'Markdown',
     reply_markup: { inline_keyboard: [[{ text: '🔗 অ্যাড দেখো', url: ad.link }]] }
   });
 });
@@ -1158,12 +1161,12 @@ function buildAdminMainKeyboard() {
   const catBtns = CATS.map((c, i) => ({ text: c, callback_data: 'a' + (i + 1) }));
   const rows = toTwoColumns(catBtns);
   rows.push([
-    { text: '🆕 ইমেইল টাস্ক লিস্ট', callback_data: 'new_gmail_list' },
-    { text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }
+    { text: '➕ নতুন টাস্ক তৈরি', callback_data: 'quick_task_add' },
+    { text: '📥 উইথড্র রিকোয়েস্ট', callback_data: 'awd' }
   ]);
   rows.push([
-    { text: '⚙️ উইথড্র সেটিংস', callback_data: 'adm_wd_settings' },
-    { text: '📢 সব ইউজারকে SMS', callback_data: 'adm_broadcast_sms' }
+    { text: '💳 পেমেন্ট সেটিংস', callback_data: 'adm_wd_settings' },
+    { text: '📢 নোটিশ পাঠান', callback_data: 'adm_broadcast_sms' }
   ]);
   rows.push([
     { text: '🎁 Refer Bonus', callback_data: 'arefer' },
@@ -1191,7 +1194,7 @@ bot.command('adminlogin', async (ctx) => {
 
 bot.command('admin', (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply('🔐 আগে /adminlogin দিয়ে পাসওয়ার্ড যাচাই করুন।');
-  return ctx.reply('🛠 অ্যাডমিন প্যানেল\n👇 ক্যাটাগরি বা অপশন বাছো:', { reply_markup: buildAdminMainKeyboard() });
+  return ctx.reply('╭━━━━━━━━━━━━━━━━━━╮\n       🛠 *অ্যাডমিন কন্ট্রোল*\n╰━━━━━━━━━━━━━━━━━━╯\n\n📂 *ক্যাটাগরি ম্যানেজমেন্ট*\nপ্রথম অংশ থেকে টাস্ক ক্যাটাগরি বাছুন।\n\n⚙️ *অন্যান্য কন্ট্রোল*\nনিচের অংশ থেকে টাস্ক, পেমেন্ট, ইউজার ও বট সেটিংস পরিচালনা করুন।', { parse_mode: 'Markdown', reply_markup: buildAdminMainKeyboard() });
 });
 bot.action('admin_logout', async ctx => {
   if (!isAdmin(ctx)) return;
@@ -2133,6 +2136,13 @@ bot.action('aback', async (ctx) => {
   return ctx.reply('🛠 অ্যাডমিন প্যানেল', { reply_markup: buildAdminMainKeyboard() });
 });
 
+bot.action('quick_task_add', async ctx => {
+  if (!(await ensureAdminAction(ctx))) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.admin_quick_task = true;
+  return ctx.reply('✨ দ্রুত নতুন টাস্ক তৈরি\\nএই ফরম্যাটে পাঠান:\\nক্যাটাগরি | টাস্কের নাম | পুরস্কার | কাজের লিংক\\n\\nউদাহরণ: 💼 মাইক্রো জব | অ্যাপ রিভিউ | 2 | https://example.com\\n\\nক্যাটাগরি হিসেবে বর্তমান টাস্ক মেনুর যেকোনো একটি নাম ব্যবহার করুন।');
+});
 bot.action(/^add_(c[1-9]|c10|c11|c12|c13)$/, async (ctx) => {
   if (!(await ensureAdminAction(ctx))) return;
   try { await ctx.answerCbQuery(); } catch (e) {}
@@ -2679,6 +2689,21 @@ bot.on('text', async (ctx) => {
     return ctx.reply('✅ নতুন Refer Bonus সেট হইছে: ' + formatTk(settings.referBonus) + ' টাকা');
   }
 
+  if (ctx.session.admin_quick_task && isAdmin(ctx)) {
+    const parts = txt.split('|').map(x => x.trim());
+    if (parts.length < 4) return ctx.reply('ফরম্যাট: ক্যাটাগরি | টাস্কের নাম | পুরস্কার | কাজের লিংক');
+    const [cat, name, rawPrice, link] = parts;
+    if (!CATS.includes(cat) || cat === '📝 নিউ জব পোস্ট') return ctx.reply('ক্যাটাগরি ঠিক হয়নি। মাইক্রো টাস্ক মেনুতে থাকা ক্যাটাগরির নাম দিন।');
+    const price = Number(rawPrice);
+    if (!name || !Number.isFinite(price) || price < (hasLimitSystem(cat) ? MIN_LIMITED_PRICE : 0) || !/^https?:\/\//i.test(link)) {
+      return ctx.reply('নাম, সঠিক পুরস্কার এবং http/https লিংক দিন।');
+    }
+    const id = tasks.length ? Math.max(...tasks.map(x => Number(x.id) || 0)) + 1 : 1;
+    const task = { id, cat, name, price: roundMoney(price), link, limit: MAX_TASK_LIMIT, completedCount: 0 };
+    tasks.push(task); save('tasks.json', tasks); ctx.session.admin_quick_task = false;
+    return ctx.reply('✅ নতুন টাস্ক তৈরি হয়েছে!\\n📌 ' + name + '\\n📂 ' + cat + '\\n💰 ' + formatTk(price) + ' টাকা\\n🔗 ' + link);
+  }
+
   if (ctx.session.admin_add && isAdmin(ctx)) {
     let cat = ctx.session.admin_add;
     let parts = txt.split('|');
@@ -3085,7 +3110,7 @@ async function showProfile(ctx) {
   let link = 'https://t.me/' + botName + '?start=' + uid;
 
   return ctx.reply(
-    '👤 আমার প্রোফাইল\n\n👤 নাম: ' + (ctx.from.first_name || 'User') + '\n🆔 ID: ' + uid +
+    '╭━━━━━━━━━━━━━━━━━━╮\n           👤 *আমার প্রোফাইল*\n╰━━━━━━━━━━━━━━━━━━╯\n\n👤 নাম: ' + (ctx.from.first_name || 'User') + '\n🆔 ID: ' + uid +
     '\n\n💰 বর্তমান ব্যালেন্স: ' + formatTk(bal) + ' টাকা\n💸 মোট ইনকাম: ' + formatTk(totalEarn) + ' টাকা\n🏧 মোট উইথড্র: ' + formatTk(totalWd) + ' টাকা\n👥 মোট রেফার: ' + referCount + ' জন' +
     '\n\n🎁 রেফার বোনাস: ' + bonus + ' টাকা / জন\n🔗 রেফার লিংক:\n`' + link + '`\n\n👆 লিংকটা কপি করে বন্ধুকে পাঠাও',
     { parse_mode: 'Markdown', ...mainKb() }
@@ -3109,11 +3134,26 @@ function getLeaderboard(kind) {
   return Object.keys(users).map(uid => ({ uid, user: users[uid] || {}, score: kind === 'refer' ? getActualReferralCount(uid) : taskScore(uid) }))
     .sort((a,b) => b.score - a.score).slice(0, 10);
 }
-function leaderboardText(kind) {
-  const rows = getLeaderboard(kind).filter(x => x.score > 0); const label = kind === 'refer' ? 'রেফার' : 'টাস্ক';
-  return '🏆 ' + label + ' লিডারবোর্ড\n\n' + (rows.length ? rows.map((x,i) => (i+1)+'. '+(x.user.name || 'User')+' — '+x.score).join('\n') : 'এখনো তথ্য নেই।');
+const LEADERBOARD_REFRESH_MS = 3 * 24 * 60 * 60 * 1000;
+let leaderboardSnapshot = load('leaderboard-snapshot.json', null);
+let leaderboardNextUpdate = Number(load('leaderboard-next-update.json', 0) || 0);
+function refreshLeaderboardSnapshot() {
+  leaderboardSnapshot = { task: getLeaderboard('task'), refer: getLeaderboard('refer'), updatedAt: Date.now() };
+  leaderboardNextUpdate = Date.now() + LEADERBOARD_REFRESH_MS;
+  save('leaderboard-snapshot.json', leaderboardSnapshot);
+  save('leaderboard-next-update.json', leaderboardNextUpdate);
 }
-bot.hears('🏆 লিডারবোর্ড', async ctx => ctx.reply('🏆 লিডারবোর্ড বাছাই করুন:', { reply_markup: { inline_keyboard: [[{text:'📋 টাস্ক',callback_data:'lb_task'},{text:'👥 রেফার',callback_data:'lb_refer'}]] } }));
+if (!leaderboardSnapshot || !leaderboardNextUpdate || Date.now() >= leaderboardNextUpdate) refreshLeaderboardSnapshot();
+function leaderboardText(kind) {
+  const rows = ((leaderboardSnapshot && leaderboardSnapshot[kind]) || []).filter(x => x.score > 0);
+  const label = kind === 'refer' ? 'রেফার' : 'টাস্ক';
+  const fmt = ms => new Date(ms).toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka', dateStyle: 'medium', timeStyle: 'short' });
+  return '🏆 ' + label + ' লিডারবোর্ড\\n━━━━━━━━━━━━━━━━━━\\n' +
+    (rows.length ? rows.map((x,i) => (i+1)+'. '+(x.user.name || 'User')+' — '+x.score).join('\\n') : 'এখনো তথ্য নেই।') +
+    '\\n\\n🕒 সর্বশেষ আপডেট: ' + fmt(leaderboardSnapshot.updatedAt) +
+    '\\n🔄 পরবর্তী আপডেট: ' + fmt(leaderboardNextUpdate) + ' (বাংলাদেশ সময়)';
+}
+bot.hears('🏆 লিডারবোর্ড', async ctx => ctx.reply('🏆 লিডারবোর্ড বাছাই করুন\\n🔄 প্রতি ৩ দিন পরপর স্বয়ংক্রিয় আপডেট হয়।', { reply_markup: { inline_keyboard: [[{text:'📋 টাস্ক র‍্যাঙ্কিং',callback_data:'lb_task'},{text:'👥 রেফার র‍্যাঙ্কিং',callback_data:'lb_refer'}]] } }));
 bot.action('lb_task', async ctx => { try{await ctx.answerCbQuery();}catch(e){} return ctx.reply(leaderboardText('task')); });
 bot.action('lb_refer', async ctx => { try{await ctx.answerCbQuery();}catch(e){} return ctx.reply(leaderboardText('refer')); });
 bot.hears('🎁 গিফট কোড', ctx => ctx.reply('🎟 গিফট কোড রিডিম করতে /redeem CODE লিখুন।'));
@@ -3268,6 +3308,7 @@ process.on('unhandledRejection', (e) => { console.log('Unhandled, but NOT crashi
 process.on('uncaughtException', (e) => { console.log('Uncaught, but NOT crashing:', e.message); });
 
 setInterval(checkAllJoinedChannelsForLeaves, CHANNEL_LEAVE_CHECK_MS);
+setInterval(() => { if (Date.now() >= leaderboardNextUpdate) refreshLeaderboardSnapshot(); }, 60 * 1000);
 
 bot.launch({
   allowedUpdates: ['message', 'callback_query', 'chat_member']
