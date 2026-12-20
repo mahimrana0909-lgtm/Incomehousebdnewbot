@@ -14,9 +14,7 @@ if (!process.env.BOT_TOKEN) {
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
 
-// Telegram Bot API 9.4 native button colors. Apply styles centrally so every
-// reply/inline keyboard (user and admin menus, task actions, verification) gets
-// consistent colors without changing its callback_data or button text.
+// Telegram Bot API 9.4 native button colors.
 function styleTelegramKeyboard(markup) {
   if (!markup || typeof markup !== 'object') return markup;
   const palette = ['primary', 'success', 'success', 'primary', 'danger', 'primary', 'success', 'primary'];
@@ -51,7 +49,7 @@ const SUPPORT_URL = 'https://t.me/EarnKingBD0';
 const DAILY_WITHDRAW_LIMIT = 1;
 const WITHDRAW_TZ = 'Asia/Dhaka';
 
-const CHANNEL_LEAVE_CHECK_MS = 3 * 60 * 1000; // প্রতি ৩ মিনিটে চ্যানেল লিভ চেক
+const CHANNEL_LEAVE_CHECK_MS = 3 * 60 * 1000;
 const ADMIN_ID = Number(process.env.ADMIN_ID || 8994879243);
 const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
