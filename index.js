@@ -1,4 +1,4 @@
-// Required environment: BOT_TOKEN, ADMIN_PASSWORD. Optional: ADMIN_ID.
+// Required environment: BOT_TOKEN. Optional: ADMIN_ID, ADMIN_PASSWORD.
 const http = require('http');
 const crypto = require('crypto');
 const PORT = process.env.PORT || 10000;
@@ -40,7 +40,7 @@ bot.telegram.callApi = (method, payload, options) => {
   return originalCallApi(method, payload, options);
 };
 
-// ===== CONFIG: FORCE JOIN, SUPPORT & WITHDRAW LIMIT =====
+// ===== CONFIG =====
 const FORCE_CHANNEL = '@BDFIRESQUAD1';
 const FORCE_CHANNEL_URL = 'https://t.me/BDFIRESQUAD1';
 const SUPPORT_USERNAME = '@EarnKingBD0';
@@ -48,12 +48,23 @@ const SUPPORT_URL = 'https://t.me/EarnKingBD0';
 
 const DAILY_WITHDRAW_LIMIT = 1;
 const WITHDRAW_TZ = 'Asia/Dhaka';
+const REJECT_PROOF_PENALTY = 4;
+const CHANNEL_LEAVE_PENALTY_MULTIPLIER = 2;
 
 const CHANNEL_LEAVE_CHECK_MS = 3 * 60 * 1000;
 const ADMIN_ID = Number(process.env.ADMIN_ID || 8994879243);
 const ADMIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-function load(f, d) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return d; } }
+function load(f, d) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (Array.isArray(d) && !Array.isArray(parsed)) return d;
+    if (!Array.isArray(d) && typeof d === 'object' && d !== null && (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))) return d;
+    return parsed;
+  } catch (e) {
+    return d;
+  }
+}
 function save(f, d) {
   try {
     const tmp = f + '.tmp.' + process.pid;
@@ -100,10 +111,8 @@ const CATS = [
   '📝 নিউ জব পোস্ট'
 ];
 const CAT_REGEX_SUFFIX = '(1[0-2]|[1-9])';
-
 const POSTABLE_CATS = CATS.filter(c => c !== '📝 নিউ জব পোস্ট');
 const LIMIT_EXCLUDED_CATS = ['💼 মাইক্রো জব', '📝 নিউ জব পোস্ট'];
-const MIN_LIMITED_PRICE = 0.1;
 const MIN_TASK_LIMIT = 0;
 const MAX_TASK_LIMIT = 100000;
 
@@ -131,7 +140,6 @@ function toTwoColumns(buttons) {
   }
   return rows;
 }
-function codeOf(cat) { return 'c' + (CATS.indexOf(cat) + 1); }
 function catOf(code) { return CATS[parseInt(String(code).replace('c', ''), 10) - 1] || code; }
 
 let users = load('users.json', {});
@@ -139,29 +147,14 @@ let tasks = load('tasks.json', []);
 let ads = load('ads.json', []);
 let withdraws = load('withdraws.json', []);
 let proofs = load('proofs.json', []);
-let newGmails = load('new_gmails.json', []);
-let jobPostSubmissions = load('job_post_submissions.json', []);
 let giftCodes = load('giftcodes.json', []);
 let phoneIndex = load('phone-index.json', {});
 let bannedUsers = load('banned-users.json', {});
 
-function buildDefaultCategoryPackages() {
-  const map = {};
-  for (const cat of POSTABLE_CATS) {
-    map[cat] = cat === '💼 মাইক্রো জব'
-      ? [{ label: '50 টাকার 25 টা', amount: 50, qty: 25 }, { label: '100 টাকার 50 টা', amount: 100, qty: 50 }]
-      : [{ label: '10 টাকার 50 টা', amount: 10, qty: 50 }, { label: '100 টাকার 100 টা', amount: 100, qty: 100 }];
-  }
-  return map;
-}
-
 let settings = load('settings.json', {
   referBonus: 5,
-  taskWinnerBonus: 0,
-  referWinnerBonus: 0,
   botName: 'Premium Earn BD',
   welcomeMessage: 'স্বাগতম! নিচের মেনু থেকে কাজ বেছে নিন।',
-  newGmailRate: 12,
   minWithdraw: 30,
   withdrawFeePercent: 15,
   withdrawEnabled: true,
@@ -169,10 +162,11 @@ let settings = load('settings.json', {
   withdrawRequireReferrals: false,
   withdrawMinReferrals: 0,
   withdrawMethods: { nagad: true, bkash: true, recharge: true },
-  bkashNumber: '01700000000',
-  nagadNumber: '01800000000',
-  userTaskRewardRate: 0.5,
-  categoryPackages: buildDefaultCategoryPackages(),
+  oneAccountPerPhone: true,
+  adminPassword: process.env.ADMIN_PASSWORD || '',
+  referConditionEnabled: false,
+  referConditionMinTasks: 0,
+  referConditionRequirePhone: true,
   microJob: {
     jobId: 1,
     description: 'নিচের লিংকে গিয়ে নির্দেশনা অনুযায়ী কাজটি সম্পন্ন করুন এবং একটি পরিষ্কার স্ক্রিনশট তুলে প্রুফ জমা দিন।',
@@ -181,30 +175,26 @@ let settings = load('settings.json', {
   }
 });
 
+if (typeof settings.oneAccountPerPhone !== 'boolean') settings.oneAccountPerPhone = true;
+if (typeof settings.adminPassword !== 'string') settings.adminPassword = process.env.ADMIN_PASSWORD || '';
+if (typeof settings.referConditionEnabled !== 'boolean') settings.referConditionEnabled = false;
+if (!Number.isInteger(Number(settings.referConditionMinTasks)) || Number(settings.referConditionMinTasks) < 0) settings.referConditionMinTasks = 0;
+if (typeof settings.referConditionRequirePhone !== 'boolean') settings.referConditionRequirePhone = true;
 if (typeof settings.referBonus !== 'number' || isNaN(settings.referBonus)) settings.referBonus = 5;
-if (typeof settings.taskWinnerBonus !== 'number' || !Number.isFinite(settings.taskWinnerBonus)) settings.taskWinnerBonus = 0;
-if (typeof settings.referWinnerBonus !== 'number' || !Number.isFinite(settings.referWinnerBonus)) settings.referWinnerBonus = 0;
-if (!settings.leaderBonusAwards || typeof settings.leaderBonusAwards !== 'object') settings.leaderBonusAwards = {};
 if (!settings.botName) settings.botName = 'Premium Earn BD';
 if (!settings.welcomeMessage) settings.welcomeMessage = 'স্বাগতম! নিচের মেনু থেকে কাজ বেছে নিন।';
-if (typeof settings.newGmailRate !== 'number' || isNaN(settings.newGmailRate)) settings.newGmailRate = 12;
 if (typeof settings.minWithdraw !== 'number' || isNaN(settings.minWithdraw) || settings.minWithdraw < 1) settings.minWithdraw = 30;
 if (typeof settings.withdrawFeePercent !== 'number' || isNaN(settings.withdrawFeePercent) || settings.withdrawFeePercent < 0 || settings.withdrawFeePercent > 99) settings.withdrawFeePercent = 15;
 if (typeof settings.withdrawEnabled !== 'boolean') settings.withdrawEnabled = true;
-if (typeof settings.withdrawRequirePhone !== 'boolean') settings.withdrawRequirePhone = false;
-if (typeof settings.withdrawRequireReferrals !== 'boolean') settings.withdrawRequireReferrals = false;
-if (!Number.isInteger(Number(settings.withdrawMinReferrals)) || Number(settings.withdrawMinReferrals) < 0) settings.withdrawMinReferrals = 0;
 if (!settings.withdrawMethods || typeof settings.withdrawMethods !== 'object') settings.withdrawMethods = { nagad: true, bkash: true, recharge: true };
-if (!settings.bkashNumber) settings.bkashNumber = '01700000000';
-if (!settings.nagadNumber) settings.nagadNumber = '01800000000';
-if (typeof settings.userTaskRewardRate !== 'number' || isNaN(settings.userTaskRewardRate)) settings.userTaskRewardRate = 0.5;
-if (!settings.categoryPackages || typeof settings.categoryPackages !== 'object') settings.categoryPackages = buildDefaultCategoryPackages();
 if (!settings.microJob || typeof settings.microJob !== 'object') {
   settings.microJob = { jobId: 1, description: 'কাজটি সম্পন্ন করুন।', link: 'https://t.me/BDFIRESQUAD1', rate: 5 };
 }
 if (!settings.microJob.jobId) settings.microJob.jobId = 1;
 
 function saveSettings() { save('settings.json', settings); }
+function getActiveAdminPassword() { return String(settings.adminPassword || process.env.ADMIN_PASSWORD || ''); }
+
 function getWithdrawFeeRate() {
   const pct = Number(settings.withdrawFeePercent);
   if (!Number.isFinite(pct) || pct < 0) return 0.15;
@@ -218,10 +208,6 @@ function calcNetWithdraw(amount) {
   return { fee, net, feePct: formatTk(feeRate * 100) };
 }
 function isMethodEnabled(key) { return Boolean(settings.withdrawEnabled && settings.withdrawMethods && settings.withdrawMethods[key]); }
-function getPackagesForCat(cat) {
-  const list = settings.categoryPackages && settings.categoryPackages[cat];
-  return Array.isArray(list) && list.length ? list : [{ label: '10 টাকার 50 টা', amount: 10, qty: 50 }];
-}
 
 // ===== DAILY WITHDRAW LIMIT (ASIA/DHAKA) =====
 function getDhakaDayKey(ts = Date.now()) {
@@ -290,7 +276,8 @@ function ensureUserObj(uid, firstName) {
   if (!users[id]) {
     users[id] = {
       balance: 0, totalEarned: 0, referCount: 0,
-      name: firstName || 'User', referredBy: null,
+      name: firstName || 'User', referredBy: null, pendingReferrer: null,
+      referralRewardClaimed: false,
       verified: false, phone: null,
       completedTasks: [], joinedChannelTasks: []
     };
@@ -319,10 +306,12 @@ function recordJoinedChannelTask(uid, task, rewardAmount, channelChatId, firstNa
   save('users.json', users);
 }
 
+// ===== চ্যানেল লিভ নিলে ২ গুণ জরিমানা =====
 async function processChannelLeaveDeduction(uid, entry) {
   const u = ensureUserObj(uid);
   if (!entry || entry.deducted) return false;
-  const penalty = roundMoney(entry.reward || 0);
+  const originalReward = roundMoney(entry.reward || 0);
+  const penalty = roundMoney(originalReward * CHANNEL_LEAVE_PENALTY_MULTIPLIER);
   if (penalty <= 0) { entry.deducted = true; save('users.json', users); return false; }
   const currentBal = roundMoney(u.balance || 0);
   const deductedAmount = roundMoney(Math.min(currentBal, penalty));
@@ -333,8 +322,11 @@ async function processChannelLeaveDeduction(uid, entry) {
   save('users.json', users);
   try {
     await bot.telegram.sendMessage(uid,
-      '⚠️ *চ্যানেল লিভ নেওয়ায় টাকা কেটে নেওয়া হয়েছে!*\n\n📌 কাজ: *' + entry.taskName +
-      '*\n💸 কাটা হয়েছে: *' + formatTk(deductedAmount) + ' টাকা*\n💰 বর্তমান ব্যালেন্স: *' + formatTk(u.balance) + ' টাকা*',
+      '⚠️ *চ্যানেল লিভ নেওয়ায় ২ গুণ জরিমানা কাটা হয়েছে!*\n\n' +
+      '📌 কাজ: *' + entry.taskName + '*\n' +
+      '🎁 পাওয়া বোনাস: *' + formatTk(originalReward) + ' টাকা*\n' +
+      '💸 জরিমানা (২ গুণ): *' + formatTk(penalty) + ' টাকা* (কাটা হয়েছে: ' + formatTk(deductedAmount) + ' টাকা)\n' +
+      '💰 বর্তমান ব্যালেন্স: *' + formatTk(u.balance) + ' টাকা*',
       { parse_mode: 'Markdown' }
     );
   } catch (e) {}
@@ -453,18 +445,6 @@ function verifyGateKb() {
   };
 }
 
-function buildJobPostAdminCaption(sub) {
-  return (
-    '📝 *নতুন জব পোস্ট রিকোয়েস্ট*\n━━━━━━━━━━━━━━━━━━━━━━\n' +
-    '👤 ইউজার: ' + sub.userName + ' (`' + sub.userId + '`)\n' +
-    '📂 ক্যাটাগরি: *' + sub.cat + '*\n' +
-    '📦 প্যাকেজ: *' + sub.packageLabel + '*\n' +
-    '💰 পাঠানো টাকা: *' + formatTk(sub.amount) + ' টাকা* | সংখ্যা: *' + sub.qty + 'টি*\n' +
-    '🕒 সময়: ' + sub.time + '\n🆔 ID: `' + sub.id + '`\n' +
-    '━━━━━━━━━━━━━━━━━━━━━━\n🔗 *কাজের লিংক:*\n' + sub.link
-  );
-}
-
 async function openNewJobPostView(ctx) {
   if (!ctx.session) ctx.session = {};
   ctx.session.jobPostFlow = { step: 'wait_cat_select', cat: null, pkg: null, photo: null, link: null };
@@ -475,11 +455,45 @@ async function openNewJobPostView(ctx) {
   });
 }
 
+// ===== রেফার কাউন্ট শর্ত যাচাই =====
+function isReferralConditionMet(user) {
+  if (!user || user.verified !== true) return false;
+  if (settings.referConditionRequirePhone && !user.phone) return false;
+  if (settings.referConditionEnabled) {
+    const doneTasks = Array.isArray(user.completedTasks) ? user.completedTasks.length : 0;
+    if (doneTasks < Number(settings.referConditionMinTasks || 0)) return false;
+  }
+  return true;
+}
+
 function getActualReferralCount(uid) {
   const id = String(uid);
   return Object.values(users || {}).filter(u =>
-    u && u.verified === true && String(u.referredBy || u.refBy || u.referrer || '') === id
+    u && u.referralRewardClaimed === true && String(u.referredBy || '') === id
   ).length;
+}
+
+async function tryAwardReferralIfEligible(ctx, uid) {
+  const id = String(uid);
+  const u = users[id];
+  if (!u || !u.referredBy || u.referralRewardClaimed === true) return false;
+  if (!isReferralConditionMet(u)) return false;
+
+  const rId = String(u.referredBy);
+  if (!users[rId] || rId === id) return false;
+  const referrer = ensureUserObj(rId);
+  const bonus = roundMoney(settings.referBonus || 0);
+  u.referralRewardClaimed = true;
+  referrer.balance = roundMoney(Number(referrer.balance || 0) + bonus);
+  referrer.totalEarned = roundMoney(Number(referrer.totalEarned || 0) + bonus);
+  referrer.referCount = getActualReferralCount(rId);
+  save('users.json', users);
+  try {
+    await ctx.telegram.sendMessage(rId,
+      '🎉 রেফার শর্ত পূরণ হওয়ায় রেফার কাউন্ট হয়েছে!\n🎁 বোনাস: ' + formatTk(bonus) + ' টাকা\n💰 ব্যালেন্স: ' + formatTk(referrer.balance) + ' টাকা'
+    );
+  } catch (e) {}
+  return true;
 }
 
 function getWithdrawRequirementMessage(uid, user) {
@@ -487,7 +501,7 @@ function getWithdrawRequirementMessage(uid, user) {
   if (settings.withdrawRequirePhone && !(user && user.phone)) parts.push('📱 আগে নিজের ফোন নম্বর যুক্ত করুন।');
   const actualRefs = getActualReferralCount(uid);
   if (settings.withdrawRequireReferrals && actualRefs < Number(settings.withdrawMinReferrals || 0)) {
-    parts.push('👥 কমপক্ষে ' + Number(settings.withdrawMinReferrals || 0) + ' জন রেফার লাগবে। আপনার আছে ' + actualRefs + ' জন।');
+    parts.push('👥 কমপক্ষে ' + Number(settings.withdrawMinReferrals || 0) + ' জন ভেরিফায়েড রেফার লাগবে। আপনার আছে ' + actualRefs + ' জন।');
   }
   return parts.join('\n');
 }
@@ -506,7 +520,7 @@ bot.use(async (ctx, next) => {
 bot.use(async (ctx, next) => {
   if (ctx.from && bannedUsers[String(ctx.from.id)] && !isAdmin(ctx)) {
     if (ctx.callbackQuery) { try { await ctx.answerCbQuery('আপনার অ্যাকাউন্টটি বন্ধ করা হয়েছে।', { show_alert: true }); } catch (e) {} }
-    else if (ctx.chat) await ctx.reply('⛔ আপনার অ্যাকাউন্টটি অ্যাডমিন দ্বারা বন্ধ করা হয়েছে।');
+    else if (ctx.chat) await ctx.reply('⛔ আপনার অ্যাকাউন্টটি অ্যাডমিন দ্বারা ব্যান করা হয়েছে।');
     return;
   }
   return next();
@@ -520,6 +534,11 @@ async function checkMemberInChannel(ctx, channelChatId, userId) {
   } catch (e) { return false; }
 }
 async function isJoinedChannel(ctx, userId) { return checkMemberInChannel(ctx, FORCE_CHANNEL, userId); }
+
+function isFullyVerifiedUser(uid, joined) {
+  const u = users[String(uid)];
+  return Boolean(joined && u && u.verified === true && u.phone);
+}
 
 // STRICT VERIFICATION GATE
 bot.use(async (ctx, next) => {
@@ -535,9 +554,8 @@ bot.use(async (ctx, next) => {
     const isOwnContact = ctx.message && ctx.message.contact && String(ctx.message.contact.user_id || '') === uid;
     if (isStart || isRecheckText || isCheckJoinCb || isOwnContact) return next();
 
-    const u = users[uid];
     const joined = await isJoinedChannel(ctx, uid);
-    if (!joined || !u || u.verified !== true || !u.phone) {
+    if (!isFullyVerifiedUser(uid, joined)) {
       if (ctx.callbackQuery) {
         try { await ctx.answerCbQuery('আগে চ্যানেল ও ফোন ভেরিফাই করুন!', { show_alert: true }); } catch (e) {}
       }
@@ -553,11 +571,11 @@ bot.use(async (ctx, next) => {
 async function sendPremiumWelcomeAndJoinPrompt(ctx, firstName) {
   const safeName = firstName || 'সম্মানিত ইউজার';
   await ctx.reply(
-    '👑✨ *INCOME HOUSE BD — PREMIUM BOT* ✨👑\n━━━━━━━━━━━━━━━━━━━━━━\n' +
+    '🔒 *ভেরিফিকেশন বাধ্যতামূলক*\n━━━━━━━━━━━━━━━━━━━━━━\n' +
     '👋 স্বাগতম *' + safeName + '*!\n' +
-    '🔒 ভেরিফাই না করলে বটে ঢুকতে বা কোনো বাটন ব্যবহার করতে পারবেন না।\n\n' +
+    'ভেরিফাই না করলে বটে ঢুকতে পারবেন না এবং রেফার বা কোনো কাজ কাউন্ট হবে না।\n\n' +
     '১. নিচের চ্যানেলে জয়েন করে *🔐 যাচাই করুন* চাপুন।\n' +
-    '২. এরপর নিচের কিবোর্ড থেকে *📱 নিজের ফোন নম্বর শেয়ার করুন* চাপুন।',
+    '২. এরপর নিচের বাটন থেকে *📱 নিজের ফোন নম্বর শেয়ার করুন* চাপুন।',
     {
       parse_mode: 'Markdown',
       reply_markup: {
@@ -571,33 +589,31 @@ async function sendPremiumWelcomeAndJoinPrompt(ctx, firstName) {
       }
     }
   );
-  return ctx.reply('👇 ভেরিফিকেশন কিবোর্ড:', verifyGateKb());
+  return ctx.reply('👇 প্রথমে ভেরিফাই করুন:', verifyGateKb());
 }
 
 async function completeUserStart(ctx, userId, firstName, refId) {
   const id = String(userId);
   const u = ensureUserObj(id, firstName);
+  const joined = isAdmin(ctx) ? true : await isJoinedChannel(ctx, id);
+  if (!isAdmin(ctx) && (!joined || !u.phone)) {
+    u.verified = false;
+    save('users.json', users);
+    return sendPremiumWelcomeAndJoinPrompt(ctx, firstName);
+  }
+
   u.verified = true;
   if (firstName) u.name = firstName;
 
   const candidateRef = refId || u.pendingReferrer || null;
   if (!u.referredBy && candidateRef && String(candidateRef) !== id && users[String(candidateRef)]) {
-    const rId = String(candidateRef);
-    const referrer = ensureUserObj(rId);
-    const bonus = roundMoney(settings.referBonus || 0);
-    u.referredBy = rId;
+    u.referredBy = String(candidateRef);
     u.pendingReferrer = null;
-    referrer.balance = roundMoney(Number(referrer.balance || 0) + bonus);
-    referrer.totalEarned = roundMoney(Number(referrer.totalEarned || 0) + bonus);
-    referrer.referCount = getActualReferralCount(rId);
-    try {
-      await ctx.telegram.sendMessage(rId,
-        '🎉 নতুন রেফার ভেরিফাই সম্পন্ন করেছে!\n🎁 বোনাস: ' + formatTk(bonus) + ' টাকা\n💰 ব্যালেন্স: ' + formatTk(referrer.balance) + ' টাকা'
-      );
-    } catch (e) {}
   }
 
   save('users.json', users);
+  await tryAwardReferralIfEligible(ctx, id);
+
   return ctx.reply(
     '✅ *ভেরিফিকেশন সফল!*\n👑 *' + settings.botName + '*\n' + settings.welcomeMessage +
     '\n\n💰 ব্যালেন্স: *' + formatTk(u.balance || 0) + ' Tk*',
@@ -616,10 +632,17 @@ bot.start(async (ctx) => {
   if (isAdmin(ctx)) return completeUserStart(ctx, id, ctx.from.first_name, refId);
 
   const u = ensureUserObj(id, ctx.from.first_name);
-  u.verified = false;
-  if (!u.referredBy && refId && refId !== id && users[refId]) u.pendingReferrer = refId;
-  save('users.json', users);
-  return sendPremiumWelcomeAndJoinPrompt(ctx, ctx.from.first_name);
+  if (!u.referredBy && refId && refId !== id && users[refId]) {
+    u.pendingReferrer = refId;
+  }
+
+  const joined = await isJoinedChannel(ctx, id);
+  if (!joined || !u.phone) {
+    u.verified = false;
+    save('users.json', users);
+    return sendPremiumWelcomeAndJoinPrompt(ctx, ctx.from.first_name);
+  }
+  return completeUserStart(ctx, id, ctx.from.first_name, u.pendingReferrer || null);
 });
 
 async function handleCheckJoin(ctx) {
@@ -628,7 +651,11 @@ async function handleCheckJoin(ctx) {
   if (!joined) {
     return ctx.reply('❌ এখনো ' + FORCE_CHANNEL + ' চ্যানেলে জয়েন পাওয়া যায়নি।', verifyGateKb());
   }
-  return ctx.reply('✅ চ্যানেল ভেরিফাই হয়েছে। এখন নিচের বাটনে চাপ দিয়ে নিজের Telegram ফোন নম্বর শেয়ার করুন।', verifyGateKb());
+  const u = ensureUserObj(id, ctx.from.first_name);
+  if (!u.phone) {
+    return ctx.reply('✅ চ্যানেল ভেরিফাই হয়েছে। এখন নিচের বাটনে চাপ দিয়ে নিজের Telegram ফোন নম্বর শেয়ার করুন।', verifyGateKb());
+  }
+  return completeUserStart(ctx, id, ctx.from.first_name, u.pendingReferrer || null);
 }
 
 bot.action('check_join', async (ctx) => {
@@ -646,17 +673,22 @@ bot.on('contact', async (ctx) => {
   }
   const normalizedPhone = String(contact.phone_number || '').replace(/[^0-9+]/g, '');
   if (!normalizedPhone) return ctx.reply('❌ ফোন নম্বর পাওয়া যায়নি।', verifyGateKb());
+
   const existingOwner = phoneIndex[normalizedPhone];
-  if (existingOwner && String(existingOwner) !== uid && !isAdmin(ctx)) {
-    return ctx.reply('❌ এই ফোন নম্বরটি ইতিমধ্যে অন্য অ্যাকাউন্টে ব্যবহৃত হয়েছে।', verifyGateKb());
+  if (settings.oneAccountPerPhone && existingOwner && String(existingOwner) !== uid && !isAdmin(ctx)) {
+    return ctx.reply('❌ এই ফোন নম্বরটি ইতিমধ্যে অন্য অ্যাকাউন্টে ব্যবহৃত হয়েছে। এক ফোনে/নম্বরে একাধিক অ্যাকাউন্ট অনুমোদিত নয়।', verifyGateKb());
   }
+
   const u = ensureUserObj(uid, ctx.from.first_name);
   u.phone = normalizedPhone;
-  phoneIndex[normalizedPhone] = uid;
-  save('phone-index.json', phoneIndex);
+  if (!phoneIndex[normalizedPhone]) {
+    phoneIndex[normalizedPhone] = uid;
+    save('phone-index.json', phoneIndex);
+  }
 
   const joined = await isJoinedChannel(ctx, uid);
   if (!joined) {
+    u.verified = false;
     save('users.json', users);
     return sendPremiumWelcomeAndJoinPrompt(ctx, ctx.from.first_name);
   }
@@ -715,6 +747,30 @@ bot.hears(CATS, async (ctx) => {
   });
 });
 
+bot.hears('👤 প্রোফাইল', (ctx) => {
+  const uid = String(ctx.from.id);
+  const u = ensureUserObj(uid, ctx.from.first_name);
+  const refs = getActualReferralCount(uid);
+  const doneCount = Array.isArray(u.completedTasks) ? u.completedTasks.length : 0;
+  return ctx.reply(
+    '👤 *প্রোফাইল*\n' +
+    '• নাম: ' + (u.name || ctx.from.first_name || 'User') + '\n' +
+    '• ID: `' + uid + '`\n' +
+    '• ফোন: `' + (u.phone || 'নেই') + '`\n' +
+    '• ব্যালেন্স: *' + formatTk(u.balance || 0) + ' টাকা*\n' +
+    '• মোট আয়: *' + formatTk(u.totalEarned || 0) + ' টাকা*\n' +
+    '• ভেরিফায়েড রেফার: *' + refs + ' জন*\n' +
+    '• সম্পন্ন কাজ: *' + doneCount + 'টি*',
+    { parse_mode: 'Markdown', ...mainKb() }
+  );
+});
+
+bot.hears('🎁 গিফট কোড', (ctx) => {
+  if (!ctx.session) ctx.session = {};
+  ctx.session.waitingGiftCode = true;
+  return ctx.reply('🎁 আপনার গিফট কোডটি লিখে পাঠান:', mainKb());
+});
+
 bot.hears('💰 ব্যালেন্স', (ctx) => {
   const u = ensureUserObj(ctx.from.id, ctx.from.first_name);
   return ctx.reply('💰 ব্যালেন্স: ' + formatTk(u.balance || 0) + ' টাকা', mainKb());
@@ -722,7 +778,26 @@ bot.hears('💰 ব্যালেন্স', (ctx) => {
 
 bot.hears('👥 রেফার', async (ctx) => {
   const botUsername = await getBotUsername(ctx);
-  return ctx.reply('👥 রেফার লিংক:\nhttps://t.me/' + botUsername + '?start=' + ctx.from.id + '\n\n🎁 প্রতি রেফারে ' + formatTk(settings.referBonus || 0) + ' টাকা', mainKb());
+  const refs = getActualReferralCount(ctx.from.id);
+  const condText = settings.referConditionEnabled
+    ? '\n📌 শর্ত: রেফারের কমপক্ষে ' + settings.referConditionMinTasks + 'টি কাজ সম্পন্ন হতে হবে।'
+    : '';
+  return ctx.reply(
+    '👥 রেফার লিংক:\nhttps://t.me/' + botUsername + '?start=' + ctx.from.id +
+    '\n\n🎁 প্রতি ভেরিফায়েড রেফারে ' + formatTk(settings.referBonus || 0) + ' টাকা' +
+    '\n✅ আপনার ভেরিফায়েড রেফার: ' + refs + ' জন' + condText,
+    mainKb()
+  );
+});
+
+bot.hears('🏆 লিডারবোর্ড', (ctx) => {
+  const top = Object.entries(users || {})
+    .map(([id, u]) => ({ id, name: (u && u.name) || 'User', earned: roundMoney((u && u.totalEarned) || 0) }))
+    .sort((a, b) => b.earned - a.earned)
+    .slice(0, 10);
+  if (!top.length) return ctx.reply('🏆 লিডারবোর্ডে এখনো কেউ নেই।', mainKb());
+  const lines = top.map((item, idx) => (idx + 1) + '. ' + item.name + ' — ' + formatTk(item.earned) + ' টাকা');
+  return ctx.reply('🏆 *টপ লিডারবোর্ড*\n\n' + lines.join('\n'), { parse_mode: 'Markdown', ...mainKb() });
 });
 
 bot.hears('🛠 সাপোর্ট', (ctx) => {
@@ -770,27 +845,297 @@ bot.hears('🎬 অ্যাড দেখুন', (ctx) => {
 });
 
 // ===== ADMIN PANEL =====
+function getPendingProofs() {
+  return (proofs || []).filter(p => (p && (p.status || 'pending')) === 'pending');
+}
+function getPendingWithdraws() {
+  return (withdraws || []).filter(w => (w && (w.status || w._status || 'pending')) === 'pending');
+}
+
 function buildAdminMainKeyboard() {
+  const pendingProofCount = getPendingProofs().length;
+  const pendingWdCount = getPendingWithdraws().length;
   const catBtns = CATS.map((c, i) => ({ text: c, callback_data: 'a' + (i + 1) }));
   const rows = toTwoColumns(catBtns);
   rows.push([
+    { text: '📥 প্রুফ লিস্ট (' + pendingProofCount + ')', callback_data: 'aproofs_0' },
+    { text: '💸 উইথড্র লিস্ট (' + pendingWdCount + ')', callback_data: 'awd_0' }
+  ]);
+  rows.push([
     { text: '➕ নতুন টাস্ক তৈরি', callback_data: 'quick_task_add' },
-    { text: '💸 উইথড্র লিস্ট', callback_data: 'awd' }
+    { text: '👥 ইউজার লিস্ট', callback_data: 'ausers_0' }
+  ]);
+  rows.push([
+    { text: (settings.oneAccountPerPhone ? '📱 ১ ফোনে ১ অ্যাকাউন্ট: ON' : '📱 ১ ফোনে ১ অ্যাকাউন্ট: OFF'), callback_data: 'toggle_one_phone' },
+    { text: '🔑 পাসওয়ার্ড সেট', callback_data: 'set_admin_pass' }
+  ]);
+  rows.push([
+    { text: (settings.referConditionEnabled ? '📌 রেফার শর্ত: ON (' + settings.referConditionMinTasks + ' কাজ)' : '📌 রেফার শর্ত: OFF'), callback_data: 'ref_cond_menu' }
   ]);
   rows.push([{ text: '🚪 অ্যাডমিন লগআউট', callback_data: 'admin_logout' }]);
   return { inline_keyboard: rows };
 }
 
+async function sendAdminProofsList(ctx, page = 0) {
+  const pending = getPendingProofs();
+  const perPage = 6;
+  const totalPages = Math.max(1, Math.ceil(pending.length / perPage));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = pending.slice(safePage * perPage, safePage * perPage + perPage);
+
+  let text = '📥 *পেন্ডিং কাজের প্রুফ (' + pending.length + ')*\nপেজ: ' + (safePage + 1) + '/' + totalPages + '\n\n';
+  const rows = [];
+  if (!slice.length) {
+    text += 'কোনো পেন্ডিং প্রুফ নেই।';
+  } else {
+    slice.forEach((p, idx) => {
+      const no = safePage * perPage + idx + 1;
+      text += no + '. #' + (p.serialNo || p.id) + ' | ' + (p.name || 'User') + ' (`' + p.userId + '`)\n   📌 ' + (p.taskName || 'Task') + ' | 💰 ' + formatTk(p.price) + ' Tk\n';
+      rows.push([
+        { text: '🖼 দেখুন #' + (p.serialNo || no), callback_data: 'pview_' + p.id + '_' + safePage },
+        { text: '✅ Approve', callback_data: 'pok_' + p.id },
+        { text: '❌ Reject', callback_data: 'prj_' + p.id }
+      ]);
+    });
+  }
+  const nav = [];
+  if (safePage > 0) nav.push({ text: '⬅️ আগের', callback_data: 'aproofs_' + (safePage - 1) });
+  if (safePage < totalPages - 1) nav.push({ text: 'পরের ➡️', callback_data: 'aproofs_' + (safePage + 1) });
+  if (nav.length) rows.push(nav);
+  rows.push([{ text: '🔙 অ্যাডমিন মেনু', callback_data: 'aback' }]);
+  return ctx.reply(text, { parse_mode: 'Markdown', reply_markup: { inline_keyboard: rows } });
+}
+
+async function sendAdminWithdrawsList(ctx, page = 0) {
+  const pending = getPendingWithdraws();
+  const perPage = 6;
+  const totalPages = Math.max(1, Math.ceil(pending.length / perPage));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = pending.slice(safePage * perPage, safePage * perPage + perPage);
+
+  let text = '💸 *পেন্ডিং উইথড্র লিস্ট (' + pending.length + ')*\nপেজ: ' + (safePage + 1) + '/' + totalPages + '\n\n';
+  const rows = [];
+  if (!slice.length) {
+    text += 'কোনো পেন্ডিং উইথড্র নেই।';
+  } else {
+    slice.forEach((w, idx) => {
+      const wid = w.id || w._id;
+      const no = safePage * perPage + idx + 1;
+      text += no + '. ' + (w.name || 'User') + ' (`' + (w.userId || w._userId) + '`)\n   📱 ' + w.method + ': `' + w.number + '` | 💰 ' + formatTk(w.amount) + ' Tk\n';
+      rows.push([
+        { text: '✅ Approve #' + no, callback_data: 'wap_' + wid },
+        { text: '❌ Reject #' + no, callback_data: 'wrj_' + wid }
+      ]);
+    });
+  }
+  const nav = [];
+  if (safePage > 0) nav.push({ text: '⬅️ আগের', callback_data: 'awd_' + (safePage - 1) });
+  if (safePage < totalPages - 1) nav.push({ text: 'পরের ➡️', callback_data: 'awd_' + (safePage + 1) });
+  if (nav.length) rows.push(nav);
+  rows.push([{ text: '🔙 অ্যাডমিন মেনু', callback_data: 'aback' }]);
+  return ctx.reply(text, { parse_mode: 'Markdown', reply_markup: { inline_keyboard: rows } });
+}
+
+async function sendAdminUsersList(ctx, page = 0) {
+  const allEntries = Object.entries(users || {});
+  const totalUsers = allEntries.length;
+  const verifiedUsers = allEntries.filter(([, u]) => u && u.verified === true && u.phone).length;
+  const activeWorkers = allEntries.filter(([, u]) => u && Array.isArray(u.completedTasks) && u.completedTasks.length > 0).length;
+  const bannedCount = Object.keys(bannedUsers || {}).length;
+
+  const perPage = 8;
+  const totalPages = Math.max(1, Math.ceil(totalUsers / perPage));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = allEntries.slice(safePage * perPage, safePage * perPage + perPage);
+
+  let text =
+    '👥 *ইউজার স্ট্যাটাস ও ম্যানেজমেন্ট*\n' +
+    '• মোট ইউজার: *' + totalUsers + '* | ভেরিফায়েড: *' + verifiedUsers + '* | কাজ করেছে: *' + activeWorkers + '* | ব্যান: *' + bannedCount + '*\n' +
+    'পেজ: ' + (safePage + 1) + '/' + totalPages + '\n\n';
+
+  const inlineRows = [];
+  if (!slice.length) {
+    text += 'কোনো ইউজার নেই।';
+  } else {
+    slice.forEach(([uid, u]) => {
+      const isBanned = Boolean(bannedUsers[uid]);
+      const name = (u && u.name) ? String(u.name).slice(0, 14) : 'User';
+      const done = (u && Array.isArray(u.completedTasks)) ? u.completedTasks.length : 0;
+      text += (isBanned ? '⛔ ' : '✅ ') + name + ' (`' + uid + '`) | কাজ: ' + done + ' | ' + formatTk((u && u.balance) || 0) + ' Tk\n';
+      inlineRows.push([{
+        text: (isBanned ? '🔓 আনব্যান: ' : '🚫 ব্যান: ') + name + ' (' + uid + ')',
+        callback_data: (isBanned ? 'unban_' : 'ban_') + uid + '_' + safePage
+      }]);
+    });
+  }
+
+  const navRow = [];
+  if (safePage > 0) navRow.push({ text: '⬅️ আগের পেজ', callback_data: 'ausers_' + (safePage - 1) });
+  if (safePage < totalPages - 1) navRow.push({ text: 'পরের পেজ ➡️', callback_data: 'ausers_' + (safePage + 1) });
+  if (navRow.length) inlineRows.push(navRow);
+  inlineRows.push([{ text: '🔙 অ্যাডমিন মেনু', callback_data: 'aback' }]);
+
+  return ctx.reply(text, { parse_mode: 'Markdown', reply_markup: { inline_keyboard: inlineRows } });
+}
+
 bot.command('adminlogin', async (ctx) => {
   if (!ctx.session) ctx.session = {};
-  if (!process.env.ADMIN_PASSWORD) return ctx.reply('ADMIN_PASSWORD সেট করা নেই।');
+  if (!getActiveAdminPassword()) return ctx.reply('অ্যাডমিন পাসওয়ার্ড সেট করা নেই।');
   ctx.session.waitingAdminPassword = true;
   return ctx.reply('🔐 অ্যাডমিন পাসওয়ার্ড পাঠান।');
 });
 
+bot.command('setadminpass', (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply('❌ শুধুমাত্র অ্যাডমিন।');
+  const pass = (ctx.message.text || '').trim().split(/\s+/).slice(1).join(' ').trim();
+  if (pass.length < 4) return ctx.reply('ব্যবহার: /setadminpass নতুনপাসওয়ার্ড (কমপক্ষে ৪ অক্ষর)');
+  settings.adminPassword = pass;
+  saveSettings();
+  return ctx.reply('✅ নতুন অ্যাডমিন পাসওয়ার্ড সেট হয়েছে।');
+});
+
+bot.command('setrefreq', (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply('❌ শুধুমাত্র অ্যাডমিন।');
+  const parts = (ctx.message.text || '').trim().split(/\s+/);
+  const mode = (parts[1] || '').toUpperCase();
+  const minTasks = Math.max(0, parseInt(parts[2] || '0', 10) || 0);
+  if (mode !== 'ON' && mode !== 'OFF') return ctx.reply('ব্যবহার: /setrefreq ON 2 অথবা /setrefreq OFF');
+  settings.referConditionEnabled = mode === 'ON';
+  settings.referConditionMinTasks = minTasks;
+  saveSettings();
+  return ctx.reply('✅ রেফার শর্ত আপডেট হয়েছে: ' + mode + ' (ন্যূনতম কাজ: ' + minTasks + ')');
+});
+
 bot.command('admin', (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply('🔐 আগে /adminlogin দিন।');
-  return ctx.reply('🛠 অ্যাডমিন প্যানেল', { reply_markup: buildAdminMainKeyboard() });
+  const totalUsers = Object.keys(users || {}).length;
+  const activeWorkers = Object.values(users || {}).filter(u => u && Array.isArray(u.completedTasks) && u.completedTasks.length > 0).length;
+  return ctx.reply(
+    '🛠 *অ্যাডমিন প্যানেল*\n👥 ইউজার: *' + totalUsers + '* | কাজ করেছে: *' + activeWorkers + '* | পেন্ডিং প্রুফ: *' + getPendingProofs().length + '* | পেন্ডিং উইথড্র: *' + getPendingWithdraws().length + '*',
+    { parse_mode: 'Markdown', reply_markup: buildAdminMainKeyboard() }
+  );
+});
+
+bot.action(/^aproofs_(\d+)$/, async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
+  return sendAdminProofsList(ctx, parseInt(ctx.match[1], 10) || 0);
+});
+
+bot.action(/^pview_(\d+)_(\d+)$/, async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  const pr = proofs.find(x => String(x.id) === String(ctx.match[1]));
+  const page = parseInt(ctx.match[2], 10) || 0;
+  if (!pr) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  const caption = '📥 প্রুফ #' + (pr.serialNo || pr.id) + '\n👤 ' + (pr.name || 'User') + ' (`' + pr.userId + '`)\n📌 ' + (pr.taskName || 'Task') + ' | 💰 ' + formatTk(pr.price) + ' Tk\n🕒 ' + (pr.time || '');
+  const kb = {
+    inline_keyboard: [
+      [{ text: '✅ Approve', callback_data: 'pok_' + pr.id }, { text: '❌ Reject (-4 Tk)', callback_data: 'prj_' + pr.id }],
+      [{ text: '🔙 প্রুফ লিস্ট', callback_data: 'aproofs_' + page }]
+    ]
+  };
+  if (pr.photo) {
+    try { return await ctx.replyWithPhoto(pr.photo, { caption, parse_mode: 'Markdown', reply_markup: kb }); } catch (e) {}
+  }
+  return ctx.reply(caption, { parse_mode: 'Markdown', reply_markup: kb });
+});
+
+bot.action(/^awd_(\d+)$/, async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
+  return sendAdminWithdrawsList(ctx, parseInt(ctx.match[1], 10) || 0);
+});
+
+bot.action('toggle_one_phone', async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  settings.oneAccountPerPhone = !settings.oneAccountPerPhone;
+  saveSettings();
+  try { await ctx.answerCbQuery(settings.oneAccountPerPhone ? 'ON করা হয়েছে' : 'OFF করা হয়েছে'); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
+  return ctx.reply('🛠 *অ্যাডমিন প্যানেল*', { parse_mode: 'Markdown', reply_markup: buildAdminMainKeyboard() });
+});
+
+bot.action('set_admin_pass', async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.waitingNewAdminPass = true;
+  return ctx.reply('🔑 নতুন অ্যাডমিন পাসওয়ার্ড লিখে পাঠান (কমপক্ষে ৪ অক্ষর):');
+});
+
+bot.action('ref_cond_menu', async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  return ctx.reply(
+    '📌 *রেফার কাউন্ট শর্ত*\n• অবস্থা: *' + (settings.referConditionEnabled ? 'ON' : 'OFF') + '*\n• ন্যূনতম কাজ: *' + settings.referConditionMinTasks + 'টি*',
+    {
+      parse_mode: 'Markdown',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: settings.referConditionEnabled ? '🔴 OFF করুন' : '🟢 ON করুন', callback_data: 'ref_cond_toggle' },
+            { text: '✏️ কাজের সংখ্যা সেট', callback_data: 'ref_cond_tasks' }
+          ],
+          [{ text: '🔙 ব্যাক', callback_data: 'aback' }]
+        ]
+      }
+    }
+  );
+});
+
+bot.action('ref_cond_toggle', async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  settings.referConditionEnabled = !settings.referConditionEnabled;
+  saveSettings();
+  try { await ctx.answerCbQuery('আপডেট হয়েছে'); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
+  return ctx.reply('🛠 *অ্যাডমিন প্যানেল*', { parse_mode: 'Markdown', reply_markup: buildAdminMainKeyboard() });
+});
+
+bot.action('ref_cond_tasks', async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  if (!ctx.session) ctx.session = {};
+  ctx.session.waitingRefMinTasks = true;
+  return ctx.reply('✏️ রেফার কাউন্ট হওয়ার জন্য ন্যূনতম কয়টি কাজ সম্পন্ন করতে হবে? (সংখ্যা লিখুন, যেমন: 2)');
+});
+
+bot.action(/^ausers_(\d+)$/, async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  try { await ctx.answerCbQuery(); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
+  return sendAdminUsersList(ctx, parseInt(ctx.match[1], 10) || 0);
+});
+
+bot.action(/^ban_(\d+)_(\d+)$/, async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  const targetId = String(ctx.match[1]);
+  const page = parseInt(ctx.match[2], 10) || 0;
+  if (Number(targetId) === ADMIN_ID) {
+    try { await ctx.answerCbQuery('অ্যাডমিনকে ব্যান করা যাবে না!', { show_alert: true }); } catch (e) {}
+    return;
+  }
+  bannedUsers[targetId] = { bannedAt: Date.now() };
+  save('banned-users.json', bannedUsers);
+  try { await ctx.telegram.sendMessage(targetId, '⛔ আপনার অ্যাকাউন্টটি অ্যাডমিন দ্বারা ব্যান করা হয়েছে।'); } catch (e) {}
+  try { await ctx.answerCbQuery('ব্যান করা হয়েছে'); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
+  return sendAdminUsersList(ctx, page);
+});
+
+bot.action(/^unban_(\d+)_(\d+)$/, async (ctx) => {
+  if (!(await ensureAdminAction(ctx))) return;
+  const targetId = String(ctx.match[1]);
+  const page = parseInt(ctx.match[2], 10) || 0;
+  delete bannedUsers[targetId];
+  save('banned-users.json', bannedUsers);
+  try { await ctx.telegram.sendMessage(targetId, '✅ আপনার অ্যাকাউন্টটি আনব্যান করা হয়েছে।'); } catch (e) {}
+  try { await ctx.answerCbQuery('আনব্যান করা হয়েছে'); } catch (e) {}
+  await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
+  return sendAdminUsersList(ctx, page);
 });
 
 bot.action('admin_logout', async (ctx) => {
@@ -848,7 +1193,7 @@ bot.action(/^t([0-9]+)$/, async (ctx) => {
   if (hasUserDoneTask(ctx.from.id, task.id)) return ctx.reply('⚠️ এই কাজটি আগেই করেছেন।');
 
   if (task.cat === '📢 চ্যানেল জয়েন') {
-    return ctx.reply('📢 ' + task.name + '\n💰 ' + formatTk(task.price) + ' Tk', {
+    return ctx.reply('📢 ' + task.name + '\n💰 ' + formatTk(task.price) + ' Tk\n⚠️ লিভ নিলে ২ গুণ (' + formatTk(roundMoney(task.price * CHANNEL_LEAVE_PENALTY_MULTIPLIER)) + ' Tk) কেটে নেওয়া হবে।', {
       reply_markup: {
         inline_keyboard: [
           [{ text: '🔗 চ্যানেল লিংক', url: task.link }],
@@ -859,7 +1204,7 @@ bot.action(/^t([0-9]+)$/, async (ctx) => {
   }
   if (!ctx.session) ctx.session = {};
   ctx.session.waitingProof = task.id;
-  return ctx.reply('📌 ' + task.name + '\n💰 ' + formatTk(task.price) + ' Tk', {
+  return ctx.reply('📌 ' + task.name + '\n💰 ' + formatTk(task.price) + ' Tk\n⚠️ ভুল কাজ জমা দিলে ৪ টাকা জরিমানা কাটা হবে।', {
     reply_markup: {
       inline_keyboard: [[{ text: '🔗 কাজের লিংক', url: task.link }, { text: '📸 প্রুফ জমা দাও', callback_data: 'p' + task.id }]]
     }
@@ -883,6 +1228,7 @@ bot.action(/^auto_ch_([0-9]+)$/, async (ctx) => {
   markTaskDone(ctx.from.id, task.id, ctx.from.first_name);
   recordJoinedChannelTask(ctx.from.id, task, reward, chatId, ctx.from.first_name);
   incrementTaskLimitCount(task.id);
+  await tryAwardReferralIfEligible(ctx, ctx.from.id);
   await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
   return ctx.reply('✅ +' + formatTk(reward) + ' Tk যোগ হয়েছে। ব্যালেন্স: ' + formatTk(u.balance) + ' Tk', mainKb());
 });
@@ -891,14 +1237,14 @@ bot.action(/^p([0-9]+)$/, async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   ctx.session.waitingProof = ctx.match[1];
-  return ctx.reply('📸 স্ক্রিনশট পাঠান।');
+  return ctx.reply('📸 স্ক্রিনশট পাঠান। (ভুল কাজ দিলে ৪ টাকা জরিমানা হবে)');
 });
 
 bot.action('mj_submit_proof', async (ctx) => {
   try { await ctx.answerCbQuery(); } catch (e) {}
   if (!ctx.session) ctx.session = {};
   ctx.session.waitingProof = 'mj_' + settings.microJob.jobId;
-  return ctx.reply('📸 মাইক্রো জবের স্ক্রিনশট পাঠান।');
+  return ctx.reply('📸 মাইক্রো জবের স্ক্রিনশট পাঠান। (ভুল কাজ দিলে ৪ টাকা জরিমানা হবে)');
 });
 
 bot.action(['wd_nagad', 'wd_bkash', 'wd_recharge'], async (ctx) => {
@@ -949,24 +1295,11 @@ bot.action('wd_submit', async (ctx) => {
 
   try {
     await ctx.telegram.sendMessage(ADMIN_ID,
-      '💸 নতুন উইথড্র!\n👤 ' + ctx.from.first_name + ' (' + ctx.from.id + ')\n📱 ' + method + ': ' + number + '\n💰 ' + formatTk(amt) + ' Tk (নেট ' + formatTk(calc.net) + ' Tk)\n🆔 ' + now,
+      '💸 নতুন উইথড্র (পেন্ডিং লিস্টে যুক্ত হয়েছে)!\n👤 ' + ctx.from.first_name + ' (' + ctx.from.id + ')\n📱 ' + method + ': ' + number + '\n💰 ' + formatTk(amt) + ' Tk (নেট ' + formatTk(calc.net) + ' Tk)\n🆔 ' + now,
       { reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'wap_' + now }, { text: '❌ Reject', callback_data: 'wrj_' + now }]] } }
     );
   } catch (e) {}
-  return ctx.reply('✅ উইথড্র রিকোয়েস্ট জমা হয়েছে।', mainKb());
-});
-
-bot.action('awd', async (ctx) => {
-  if (!(await ensureAdminAction(ctx))) return;
-  try { await ctx.answerCbQuery(); } catch (e) {}
-  const list = withdraws.filter(x => (x.status || x._status) === 'pending').slice(0, 10);
-  if (!list.length) return ctx.reply('কোনো পেন্ডিং উইথড্র নেই।');
-  for (const w of list) {
-    const wid = w.id || w._id;
-    await ctx.reply('💸 ' + (w.name || 'User') + ' | ' + w.method + ' | ' + w.number + ' | ' + formatTk(w.amount) + ' Tk', {
-      reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'wap_' + wid }, { text: '❌ Reject', callback_data: 'wrj_' + wid }]] }
-    });
-  }
+  return ctx.reply('✅ উইথড্র রিকোয়েস্ট জমা হয়েছে। অ্যাডমিন পরে চেক করে Approve/Reject করবেন।', mainKb());
 });
 
 bot.action(/^wap_([0-9]+)$/, async (ctx) => {
@@ -1019,12 +1352,12 @@ bot.on('photo', async (ctx) => {
     markTaskDone(ctx.from.id, taskObj.id, ctx.from.first_name);
     try {
       await ctx.telegram.sendPhoto(ADMIN_ID, photo, {
-        caption: '📥 প্রুফ #' + serialNo + ' | ' + taskObj.name + ' | ' + ctx.from.id,
-        reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'pok_' + pid }, { text: '❌ Reject', callback_data: 'prj_' + pid }]] }
+        caption: '📥 প্রুফ #' + serialNo + ' (পেন্ডিং লিস্টে যুক্ত হয়েছে) | ' + taskObj.name + ' | ' + ctx.from.id,
+        reply_markup: { inline_keyboard: [[{ text: '✅ Approve', callback_data: 'pok_' + pid }, { text: '❌ Reject (-4 Tk)', callback_data: 'prj_' + pid }]] }
       });
     } catch (e) {}
     ctx.session.waitingProof = null;
-    return ctx.reply('✅ প্রুফ জমা হয়েছে।', taskMenuKb());
+    return ctx.reply('✅ প্রুফ জমা হয়েছে। অ্যাডমিন প্যানেলের প্রুফ লিস্টে সংরক্ষিত আছে।', taskMenuKb());
   }
 });
 
@@ -1038,6 +1371,7 @@ bot.action(/^pok_(\d+)$/, async (ctx) => {
   u.totalEarned = roundMoney((u.totalEarned || 0) + roundMoney(pr.price || 0));
   save('users.json', users);
   incrementTaskLimitCount(pr.taskId);
+  await tryAwardReferralIfEligible(ctx, pr.userId);
   try { await ctx.telegram.sendMessage(pr.userId, '✅ আপনার কাজ অ্যাপ্রুভ হয়েছে! +' + formatTk(pr.price) + ' Tk'); } catch (e) {}
   await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
   try { await ctx.answerCbQuery('Approved'); } catch (e) {}
@@ -1047,10 +1381,27 @@ bot.action(/^prj_(\d+)$/, async (ctx) => {
   if (!(await ensureAdminAction(ctx))) return;
   const pr = proofs.find(x => String(x.id) === String(ctx.match[1]));
   if (!pr || pr.status !== 'pending') return;
-  pr.status = 'rejected'; save('proofs.json', proofs);
-  try { await ctx.telegram.sendMessage(pr.userId, '❌ আপনার কাজ রিজেক্ট হয়েছে।'); } catch (e) {}
+  pr.status = 'rejected';
+  save('proofs.json', proofs);
+
+  const u = ensureUserObj(pr.userId, pr.name);
+  const currentBal = roundMoney(u.balance || 0);
+  const deducted = roundMoney(Math.min(currentBal, REJECT_PROOF_PENALTY));
+  u.balance = roundMoney(Math.max(0, currentBal - REJECT_PROOF_PENALTY));
+  u.totalEarned = roundMoney(Math.max(0, roundMoney(u.totalEarned || 0) - deducted));
+  save('users.json', users);
+
+  try {
+    await ctx.telegram.sendMessage(
+      pr.userId,
+      '❌ *আপনার কাজটি ভুল হওয়ায় রিজেক্ট করা হয়েছে!*\n' +
+      '💸 জরিমানা: *' + formatTk(REJECT_PROOF_PENALTY) + ' টাকা* (কাটা হয়েছে: ' + formatTk(deducted) + ' টাকা)\n' +
+      '💰 বর্তমান ব্যালেন্স: *' + formatTk(u.balance) + ' টাকা*',
+      { parse_mode: 'Markdown' }
+    );
+  } catch (e) {}
   await safeDeleteMessage(ctx, ctx.chat && ctx.chat.id, ctx.callbackQuery && ctx.callbackQuery.message && ctx.callbackQuery.message.message_id);
-  try { await ctx.answerCbQuery('Rejected'); } catch (e) {}
+  try { await ctx.answerCbQuery('Rejected (-' + REJECT_PROOF_PENALTY + ' Tk)'); } catch (e) {}
 });
 
 // ===== TEXT =====
@@ -1059,9 +1410,45 @@ bot.on('text', async (ctx) => {
   const txt = ctx.message.text.trim();
   if (txt.startsWith('/')) return;
 
+  if (ctx.session.waitingNewAdminPass && isAdmin(ctx)) {
+    ctx.session.waitingNewAdminPass = false;
+    if (txt.length < 4) return ctx.reply('❌ পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।');
+    settings.adminPassword = txt;
+    saveSettings();
+    return ctx.reply('✅ নতুন অ্যাডমিন পাসওয়ার্ড সেট হয়েছে।');
+  }
+
+  if (ctx.session.waitingRefMinTasks && isAdmin(ctx)) {
+    ctx.session.waitingRefMinTasks = false;
+    const n = parseInt(txt, 10);
+    if (isNaN(n) || n < 0) return ctx.reply('❌ সঠিক সংখ্যা দিন।');
+    settings.referConditionMinTasks = n;
+    settings.referConditionEnabled = true;
+    saveSettings();
+    return ctx.reply('✅ রেফার শর্ত ON হয়েছে (ন্যূনতম ' + n + 'টি কাজ)।');
+  }
+
+  if (ctx.session.waitingGiftCode) {
+    ctx.session.waitingGiftCode = false;
+    const code = txt.toUpperCase();
+    const g = giftCodes.find(item => String(item.code || '').toUpperCase() === code);
+    if (!g) return ctx.reply('❌ ভুল বা মেয়াদোত্তীর্ণ গিফট কোড।', mainKb());
+    if (!Array.isArray(g.usedBy)) g.usedBy = [];
+    const uid = String(ctx.from.id);
+    if (g.usedBy.map(String).includes(uid)) return ctx.reply('⚠️ এই গিফট কোডটি আপনি আগেই ব্যবহার করেছেন।', mainKb());
+    g.usedBy.push(uid);
+    save('giftcodes.json', giftCodes);
+    const u = ensureUserObj(uid, ctx.from.first_name);
+    const amt = roundMoney(g.amount || 0);
+    u.balance = roundMoney((u.balance || 0) + amt);
+    u.totalEarned = roundMoney((u.totalEarned || 0) + amt);
+    save('users.json', users);
+    return ctx.reply('🎉 গিফট কোড সফল! +' + formatTk(amt) + ' টাকা যোগ হয়েছে।', mainKb());
+  }
+
   if (ctx.session.waitingAdminPassword) {
     ctx.session.waitingAdminPassword = false;
-    const expected = String(process.env.ADMIN_PASSWORD || '');
+    const expected = getActiveAdminPassword();
     const a = Buffer.from(txt), b = Buffer.from(expected);
     if (a.length !== b.length || !a.length || !crypto.timingSafeEqual(a, b)) return ctx.reply('❌ পাসওয়ার্ড ভুল।');
     adminSessions[String(ctx.from.id)] = Date.now() + ADMIN_SESSION_TTL_MS;
