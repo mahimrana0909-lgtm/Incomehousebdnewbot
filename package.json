@@ -2,7 +2,7 @@
   "name": "premium-earn-bd-bot",
   "version": "2.1.0",
   "private": true,
-  "description": "Telegram task bot with native Bot API 9.4 colored keyboards, mandatory verification and scheduled leaderboard snapshots",
+  "description": "Telegram task bot with native Bot API 9.4 colored keyboards, mandatory verification, reply-keyboard task categories, and daily withdraw limit",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
